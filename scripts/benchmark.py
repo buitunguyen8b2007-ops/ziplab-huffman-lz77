@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -27,16 +28,26 @@ from ziplab import (  # noqa: E402
 )
 
 SAMPLE_DIR = ROOT / "sample_data"
+CANTERBURY_DIR = SAMPLE_DIR / "canterbury"
 OUT_JSON = ROOT / "docs" / "data" / "benchmarks.json"
 
 FILE_LABELS: Dict[str, Dict[str, str]] = {
-    "vietnamese_text.txt": {"label": "Văn bản tiếng Việt (UTF-8)", "category": "Tự chọn"},
+    "alice29.txt": {"label": "alice29.txt – văn xuôi tiếng Anh", "category": "Canterbury"},
+    "asyoulik.txt": {"label": "asyoulik.txt – kịch Shakespeare", "category": "Canterbury"},
+    "cp.html": {"label": "cp.html – trang HTML", "category": "Canterbury"},
+    "fields.c": {"label": "fields.c – mã nguồn C", "category": "Canterbury"},
+    "grammar.lsp": {"label": "grammar.lsp – mã nguồn LISP", "category": "Canterbury"},
+    "kennedy.xls": {"label": "kennedy.xls – bảng tính Excel", "category": "Canterbury"},
+    "lcet10.txt": {"label": "lcet10.txt – văn bản kỹ thuật", "category": "Canterbury"},
+    "plrabn12.txt": {"label": "plrabn12.txt – thơ Milton", "category": "Canterbury"},
+    "ptt5": {"label": "ptt5 – ảnh fax CCITT", "category": "Canterbury"},
+    "sum": {"label": "sum – tệp thực thi SPARC", "category": "Canterbury"},
+    "xargs.1": {"label": "xargs.1 – trang man GNU", "category": "Canterbury"},
+    "vietnamese_text.txt": {"label": "Truyện Kiều (tiếng Việt, UTF-8)", "category": "Tự chọn"},
     "source_code.py": {"label": "Mã nguồn Python", "category": "Tự chọn"},
     "dataset_sales.csv": {"label": "Bảng dữ liệu CSV", "category": "Tự chọn"},
     "gradient_pattern.bmp": {"label": "Ảnh BMP không nén", "category": "Tự chọn"},
     "compressed_archive.gz": {"label": "Tệp đã nén (.gz)", "category": "Tự chọn"},
-    "canterbury_alice.txt": {"label": "Văn xuôi (kiểu Canterbury)", "category": "Chuẩn"},
-    "canterbury_markup.html": {"label": "HTML lặp thẻ (kiểu cp.html)", "category": "Chuẩn"},
     "skewed_signal.bin": {"label": "Tín hiệu lệch 96/4 (mở rộng)", "category": "Mở rộng"},
 }
 
@@ -86,7 +97,23 @@ def _get_tool_version(tool: str) -> Optional[str]:
         return tool
 
 
+def _benchmark_inputs() -> List[Path]:
+    """Canterbury Corpus files (checked against SHA1SUM) followed by the custom samples."""
+    corpus = []
+    for line in (CANTERBURY_DIR / "SHA1SUM").read_text(encoding="ascii").splitlines():
+        digest, name = line.split()
+        path = CANTERBURY_DIR / name
+        if hashlib.sha1(path.read_bytes()).hexdigest() != digest:
+            raise SystemExit(f"{path} does not match the original Canterbury Corpus file")
+        corpus.append(path)
+    custom = sorted(p for p in SAMPLE_DIR.iterdir() if p.name in FILE_LABELS)
+    return corpus + custom
+
+
 def run_benchmarks() -> None:
+    missing = [t for t in ("gzip", "zstd", "xz") if shutil.which(t) is None]
+    if missing:
+        raise SystemExit(f"Missing tools: {', '.join(missing)}. Install them first (e.g. apt install zstd).")
     tools_info = {
         "gzip": _get_tool_version("gzip"),
         "zstd": _get_tool_version("zstd"),
@@ -101,9 +128,8 @@ def run_benchmarks() -> None:
     ]
 
     files_out = []
-    for path in sorted(SAMPLE_DIR.iterdir()):
-        if not path.is_file():
-            continue
+    for path in _benchmark_inputs():
+        print(f"  {path.name} ({path.stat().st_size:,} B)", flush=True)
         data = path.read_bytes()
         freqs = compute_frequencies(data)
         entropy = compute_entropy(freqs)

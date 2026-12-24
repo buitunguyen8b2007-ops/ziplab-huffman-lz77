@@ -230,6 +230,9 @@ class AdaptiveHuffmanDecoder:
     def decode(self, payload: bytes, original_size: int) -> bytes:
         if original_size == 0:
             return b""
+        # Every symbol costs at least 1 bit, so reject corrupt sizes before allocating
+        if original_size > len(payload) * 8:
+            raise ValueError(f"Declared size {original_size} is impossible for this payload")
         reader = BitReader(payload)
         tree = self.tree
         out = bytearray(original_size)

@@ -434,6 +434,8 @@
   function decodeStaticHuffman(payload, origSize) {
     if (origSize === 0) return new Uint8Array(0);
     const { lengths, nextOffset } = deserializeCodeLengths(payload, 0);
+    // Every symbol costs at least 1 bit, so reject corrupt sizes before allocating
+    if (origSize > (payload.length - nextOffset) * 8) throw new Error(`Declared size ${origSize} is impossible for this payload`);
     const dec = new CanonicalDecoder(lengths);
     const br = new BitReader(payload.subarray(nextOffset));
     const out = new Uint8Array(origSize);
@@ -583,6 +585,8 @@
 
   function decodeAdaptiveHuffman(payload, origSize) {
     if (origSize === 0) return new Uint8Array(0);
+    // Every symbol costs at least 1 bit, so reject corrupt sizes before allocating
+    if (origSize > payload.length * 8) throw new Error(`Declared size ${origSize} is impossible for this payload`);
     const tree = new AdaptiveHuffmanTree();
     const br = new BitReader(payload);
     const out = new Uint8Array(origSize);
@@ -690,6 +694,8 @@
     7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
   ];
   const EOB_SYM = 256;
+  // The distance alphabet (symbols 0..29) cannot express anything beyond 32 KiB
+  const MAX_WINDOW_SIZE = 32768;
 
   function encodeLength(len) {
     if (len === 258) return [285, 0, 0];
@@ -711,6 +717,8 @@
   }
 
   function encodeLZ77Huffman(bytes, options = {}) {
+    const w = options.windowSize === undefined ? MAX_WINDOW_SIZE : options.windowSize;
+    if (!(w >= 1 && w <= MAX_WINDOW_SIZE)) throw new Error(`windowSize must be in 1..${MAX_WINDOW_SIZE}, got ${w}`);
     if (bytes.length === 0) {
       const e = serializeCodeLengths(new Map());
       return { payload: concatBytes(e, e), tokens: [], llLengths: new Map(), avgLen: 0, kraft: 0 };
@@ -798,6 +806,7 @@
         if (start < 0 || dist <= 0) throw new Error("Invalid back-reference distance");
         for (let i = 0; i < len; i++) out.push(out[start + i]);
       }
+      if (out.length > origSize) throw new Error(`Decoded data exceeds declared size ${origSize}`);
     }
     if (out.length !== origSize) {
       throw new Error(`Decoded size mismatch: got ${out.length}, expected ${origSize}`);
@@ -922,6 +931,16 @@
       cumLow.push(BigInt(running));
       running += cnt;
       cumHigh.push(BigInt(running));
+    }
+    if (running === 0) throw new Error("Empty frequency table in arithmetic payload");
+    // A lone symbol carries 0 bits of information; the size alone defines the data
+    if (count === 1) return new Uint8Array(origSize).fill(symbols[0]);
+    // Each symbol costs at least log2(total / maxCount) bits. Reject sizes that the
+    // payload cannot hold (1% + 34 bits of slack covers integer rounding and the flush).
+    const maxCount = Math.max(...cumHigh.map((hi, i) => Number(hi - cumLow[i])));
+    if (maxCount < running) {
+      const capacity = (((payload.length - offset) * 8 + 34) / Math.log2(running / maxCount)) * 1.01;
+      if (origSize > capacity) throw new Error(`Declared size ${origSize} is impossible for this payload`);
     }
     const total = BigInt(running);
     const br = new BitReader(payload.subarray(offset));

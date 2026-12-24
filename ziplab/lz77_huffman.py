@@ -38,6 +38,9 @@ _DIST_EXTRA: Tuple[int, ...] = (
 
 _EOB_SYMBOL = 256
 
+# The distance alphabet (symbols 0..29) cannot express anything beyond 32 KiB
+MAX_WINDOW_SIZE = 32768
+
 
 def _encode_length(length: int) -> Tuple[int, int, int]:
     """Map match length (3..258) to (symbol 257..285, extra_val, extra_bits)."""
@@ -74,6 +77,8 @@ def encode_lz77_huffman(
 
     Returns (payload, tokens, litlen_lengths, avg_litlen_bits).
     """
+    if not 1 <= window_size <= MAX_WINDOW_SIZE:
+        raise ValueError(f"window_size must be in 1..{MAX_WINDOW_SIZE}, got {window_size}")
     if not data:
         empty_tbl = serialize_code_lengths({})
         return empty_tbl + empty_tbl, [], {}, 0.0
@@ -181,6 +186,8 @@ def decode_lz77_huffman(payload: bytes, original_size: int) -> bytes:
                 raise ValueError(f"Invalid back-reference distance={dist} at pos={len(out)}")
             for i in range(length):
                 out.append(out[start + i])
+        if len(out) > original_size:
+            raise ValueError(f"Decoded data exceeds declared size {original_size}")
 
     if len(out) != original_size:
         raise ValueError(f"Decoded size mismatch: got {len(out)}, expected {original_size}")

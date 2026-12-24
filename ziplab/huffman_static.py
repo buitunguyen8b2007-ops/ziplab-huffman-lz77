@@ -246,6 +246,9 @@ def decode_static_huffman(payload: bytes, original_size: int) -> bytes:
     lengths, offset = deserialize_code_lengths(payload, 0)
     if not lengths:
         raise ValueError("Empty Huffman table for non-empty payload")
+    # Every symbol costs at least 1 bit, so reject corrupt sizes before allocating
+    if original_size > (len(payload) - offset) * 8:
+        raise ValueError(f"Declared size {original_size} is impossible for this payload")
     decoder = CanonicalDecoder(lengths)
     reader = BitReader(payload[offset:])
     out = bytearray(original_size)

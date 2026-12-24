@@ -243,6 +243,12 @@ code {
   margin-top: 18px;
 }
 
+/* Inside a grid, `gap` already spaces the cards */
+.grid-2 > .surface,
+.grid-equal > .surface {
+  margin-top: 0;
+}
+
 .surface-title {
   margin: 0 0 12px;
   font-size: 0.95rem;
@@ -869,6 +875,7 @@ select.ui-select {
   background: #fff;
   color: var(--ink);
   min-width: 260px;
+  max-width: 100%;
 }
 .chart-svg {
   width: 100%;

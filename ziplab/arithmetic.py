@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import struct
 from typing import Dict, List, Tuple
 
@@ -140,6 +141,17 @@ def decode_arithmetic(payload: bytes, original_size: int) -> bytes:
     total = running
     if total == 0:
         raise ValueError("Empty frequency table in arithmetic payload")
+    if sym_count == 1:
+        # A lone symbol carries 0 bits of information; the size alone defines the data
+        return bytes([symbols[0]]) * original_size
+
+    # Each symbol costs at least log2(total / max_count) bits. Reject sizes that the
+    # payload cannot hold (1% + 34 bits of slack covers integer rounding and the flush).
+    max_count = max(hi - lo for lo, hi in zip(cum_low, cum_high))
+    if max_count < total:
+        capacity = ((len(payload) - offset) * 8 + 34) / math.log2(total / max_count) * 1.01
+        if original_size > capacity:
+            raise ValueError(f"Declared size {original_size} is impossible for this payload")
 
     reader = BitReader(payload[offset:])
 

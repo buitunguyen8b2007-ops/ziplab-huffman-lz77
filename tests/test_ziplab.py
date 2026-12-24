@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import os
 import random
+import struct
 import subprocess
 import zlib
 from pathlib import Path
 
 import pytest
 
+from ziplab.cli import main
 from ziplab import (
     MODE_ADAPTIVE_HUFFMAN,
     MODE_ARITHMETIC,
@@ -198,3 +202,88 @@ def test_gzip_rfc1952_interop_with_system_gzip(tmp_path: Path):
     sys_gz = subprocess.run(["gzip", "-c"], input=data, capture_output=True, check=True).stdout
     restored2, _ = decompress_gzip(sys_gz)
     assert restored2 == data
+
+
+def test_gzip_multi_member():
+    a, b = b"first member " * 20, b"second member " * 20
+    joined = gzip.compress(a) + gzip.compress(b)
+    restored, meta = decompress_gzip(joined)
+    assert restored == a + b
+    assert meta["members"] == 2
+    assert meta["isize"] == len(a + b)
+    # Zero padding is allowed, other trailing bytes are not
+    assert decompress_gzip(joined + b"\x00" * 512)[0] == a + b
+    with pytest.raises(ValueError):
+        decompress_gzip(joined + b"garbage after the last member")
+    with pytest.raises(ValueError):
+        decompress_gzip(joined[:-3])
+
+
+@pytest.mark.parametrize("window", [0, -1, 32769, 65536])
+def test_lz77_rejects_unsupported_window(window: int):
+    with pytest.raises(ValueError, match="window_size"):
+        compress_bytes(b"data" * 10, mode=MODE_LZ77_HUFFMAN, window_size=window)
+
+
+def test_lz77_match_at_maximum_distance():
+    rng = random.Random(5)
+    block = rng.randbytes(64)
+    data = block + rng.randbytes(32768 - 64) + block
+    tokens = lz77_compress(data)
+    assert max(t.distance for t in tokens) == 32768
+    blob, _ = compress_bytes(data, mode=MODE_LZ77_HUFFMAN)
+    assert decompress_bytes(blob)[0] == data
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+@pytest.mark.parametrize("declared", [1 << 30, 1 << 50, (1 << 64) - 1])
+def test_corrupt_declared_size_is_rejected(mode: int, declared: int):
+    blob = bytearray(compress_bytes(b"hello world " * 50, mode=mode)[0])
+    blob[8:16] = struct.pack(">Q", declared)
+    with pytest.raises(ValueError):
+        decompress_bytes(bytes(blob))
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+def test_highly_skewed_data_is_not_mistaken_for_corruption(mode: int):
+    # Arithmetic coding legitimately stores far fewer than 1 bit per byte here
+    for data in (b"\x00" * 40000, b"\x00" * 40000 + b"\x01"):
+        assert decompress_bytes(compress_bytes(data, mode=mode)[0])[0] == data
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+def test_truncated_payload_raises_value_error(mode: int):
+    blob = compress_bytes(b"hello world " * 50, mode=mode)[0]
+    cut = bytearray(blob[:-10])
+    cut[20:24] = struct.pack(">I", len(cut) - 24)
+    with pytest.raises(ValueError):
+        decompress_bytes(bytes(cut))
+
+
+def test_directory_archive_keeps_empty_directories(tmp_path: Path):
+    src = tmp_path / "src"
+    (src / "empty" / "nested").mkdir(parents=True)
+    (src / "a.txt").write_text("hi")
+    compress_path(src, tmp_path / "x.zlab")
+    meta = decompress_path(tmp_path / "x.zlab", tmp_path / "out")
+    assert (tmp_path / "out" / "empty" / "nested").is_dir()
+    assert meta["extracted_files"] == ["a.txt"]
+
+
+def test_cli_tree_single_symbol_and_error_exit(tmp_path: Path, capsys):
+    one = tmp_path / "one.txt"
+    one.write_bytes(b"AAAA")
+    main(["tree", str(one)])
+    assert "H <= L < H+1: n/a" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:
+        main(["compress", str(one), str(tmp_path / "o.zlab"), "-w", "65536"])
+    assert exc.value.code == 1
+    assert "window_size" in capsys.readouterr().err
+
+
+def test_canterbury_corpus_is_authentic():
+    corpus = Path(__file__).resolve().parent.parent / "sample_data" / "canterbury"
+    entries = [line.split() for line in (corpus / "SHA1SUM").read_text().splitlines()]
+    assert len(entries) == 11
+    for digest, name in entries:
+        assert hashlib.sha1((corpus / name).read_bytes()).hexdigest() == digest, name

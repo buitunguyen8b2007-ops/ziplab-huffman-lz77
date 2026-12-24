@@ -75,7 +75,7 @@ Vậy $T_{\text{Huff}}$ đạt chi phí nhỏ nhất. $\square$
   Vì đây là số nguyên nhỏ hơn $2^{\ell_k}$, vẫn còn ít nhất một nút khả dụng ở độ sâu $\ell_k$ không nằm trong cây con của bất kỳ $c_i$ ($i < k$) nào. Chọn nút đầu tiên làm $c_k$. Lặp đến $k = n$ thu được mã tiền tố hợp lệ. $\square$
 
 ### 2.2. Cận Shannon $H \le L_{\text{Huff}} < H + 1$
-Với phân phối xác suất $\{p_a\}$ ($\sum_a p_a = 1, p_a > 0$), định nghĩa entropy Shannon:
+Với phân phối xác suất $\{p_a\}$ ($\sum_a p_a = 1, p_a > 0$) trên bảng chữ có $|\Sigma| \ge 2$, định nghĩa entropy Shannon:
 
 $$H = -\sum_{a \in \Sigma} p_a \log_2 p_a = \sum_{a \in \Sigma} p_a \log_2 \frac{1}{p_a}$$
 
@@ -91,7 +91,7 @@ $$H - L \le \frac{1}{\ln 2} \sum_a p_a \left(\frac{2^{-\ell_a}}{p_a} - 1\right) 
 Suy ra $H \le L$ với **mọi** mã tiền tố, đặc biệt $H \le L_{\text{Huff}}$.
 
 #### Cận trên ($L_{\text{Huff}} < H + 1$):
-Chọn độ dài mã Shannon–Fano $\ell_a^* = \lceil -\log_2 p_a \rceil$. Khi đó:
+Chọn độ dài mã Shannon–Fano $\ell_a^* = \lceil -\log_2 p_a \rceil$. Vì $|\Sigma| \ge 2$ nên mọi $p_a < 1$, do đó $\ell_a^* \ge 1$ là số nguyên dương như Định lý Kraft yêu cầu. Khi đó:
 
 $$-\log_2 p_a \le \ell_a^* < -\log_2 p_a + 1$$
 
@@ -104,6 +104,8 @@ Theo chiều nghịch của Định lý Kraft, tồn tại một mã tiền tố
 $$L_{\text{Huff}} \le \sum_{a \in \Sigma} p_a \ell_a^* < \sum_{a \in \Sigma} p_a (-\log_2 p_a + 1) = H + 1$$
 
 Kết hợp hai vế: **$H \le L_{\text{Huff}} < H + 1$**. $\square$
+
+> **Trường hợp suy biến $|\Sigma| = 1$.** Khi đó $H = 0$, nhưng cài đặt vẫn phải dùng 1 bit cho mỗi ký tự nên $L = 1 = H + 1$: cận trên **không còn chặt ngặt**. Vì vậy định lý cần giả thiết $|\Sigma| \ge 2$, và lệnh `ziplab tree` in `n/a` cho tệp chỉ có một loại ký tự.
 
 ---
 
@@ -160,16 +162,30 @@ Trong [`ziplab/lz77.py`](../ziplab/lz77.py):
 **Chứng minh bảo toàn theo thuật toán FGK ([`ziplab/huffman_adaptive.py`](../ziplab/huffman_adaptive.py)):**  
 Quy ước đánh số `order` tăng dần từ dưới lên trên, từ trái sang phải (gốc có `order` lớn nhất). Giả sử trước khi đọc ký tự $a$, cây $T$ thỏa tính chất anh em.
 
+Ký hiệu $v_1, v_2, \dots$ là các nút theo `order` tăng dần. `NYT` luôn là $v_1$: nó có trọng số 0, còn mọi lá ký tự có trọng số $\ge 1$ sau khi cập nhật xong.
+
+> **Bổ đề 2.** Khi cây có ít nhất một ký tự, cha của `NYT` luôn là $v_3$, và anh em của `NYT` là $v_2$.
+>
+> *Chứng minh.* Ngay sau khi tách `NYT` cũ (đang ở vị trí thấp nhất), hai con mới chiếm hai vị trí thấp nhất $v_1, v_2$, còn nút cha `old_nyt` là $v_3$. Sau đó, cha $q = v_3$ chỉ có thể rời vị trí nếu bị hoán đổi:
+> - *Bị chọn làm `highest` cho một nút $x$ thấp hơn:* $x$ chỉ có thể là $v_1$ hoặc $v_2$. `NYT` không bao giờ được tăng trọng số, còn $v_2$ là con của $q$ nên thuật toán không đổi chỗ với $q$.
+> - *Tự đổi chỗ lên cao khi đến lượt $q$ được tăng:* vòng lặp chỉ đến $q$ sau khi con $u = v_2$ của nó được tăng tại chỗ. Vì $w(q) = w(u) + 0$, $q$ thuộc cùng khối với $u$. Nếu trong khối có nút nào cao hơn $q$ thì $u$ đã bị đổi chỗ lên đó và không còn là con của $q$. Vậy $q$ đã là nút cao nhất khối, không có hoán đổi. $\square$
+
 1. **Trường hợp 1 ($a$ chưa từng xuất hiện):**  
-   Nút `NYT` (lá trọng số $0$, nhỏ nhất toàn cây, đứng đầu dãy thứ tự) được tách thành nút trong `old_nyt` (giữ `order` cũ, trọng số 0) có hai con: `new_nyt` (trọng số 0, `order - 2`) và lá mới `leaf(a)` (trọng số 0, `order - 1`). Rõ ràng hai nút mới là anh em, đứng cạnh nhau ở đầu danh sách trọng số 0, nên tính chất anh em **vẫn đúng ngay sau khi tách**. Sau đó thực hiện vòng lặp tăng trọng số từ `leaf(a)` lên gốc.
+   Nút `NYT` (trọng số $0$, đứng đầu dãy thứ tự) được tách thành nút trong `old_nyt` (giữ `order` cũ, trọng số 0) có hai con: `new_nyt` (trọng số 0, `order - 2`) và lá mới `leaf(a)` (trọng số 0, `order - 1`). Hai nút mới là anh em, đứng cạnh nhau ở đầu dãy, nên tính chất anh em **vẫn đúng ngay sau khi tách**. Sau đó thực hiện vòng lặp tăng trọng số từ `leaf(a)` lên gốc.
 
 2. **Trường hợp 2 (Vòng lặp tăng trọng số từ nút `u` lên gốc):**  
-   Trước khi tăng `u.weight` thêm 1, gọi `highest` là nút có `order` **lớn nhất** trong khối các nút có cùng trọng số $w = u.\text{weight}$ (không phải gốc và không phải cha của $u$).
-   - **Nếu `u ≠ highest`:** Ta hoán đổi hai cây con tại `u` và `highest` (giữ nguyên số `order` của từng *vị trí*, tức là trao đổi nội dung/con trỏ cha và con). Vì mọi nút trong cùng khối đều có **cùng trọng số $w$**, dãy trọng số theo thứ tự `order` **không thay đổi**, và các cặp vị trí anh em $(2j-1, 2j)$ **không thay đổi**! Do đó tính chất anh em vẫn được bảo toàn, và nay `u` đã nằm ở vị trí cuối khối trọng số $w$.
-   - **Khi tăng `u.weight` từ $w$ lên $w + 1$:** Vì `u` đứng ở **cuối khối** trọng số $w$, nút ngay sau nó có trọng số $\ge w + 1$. Do đó sau khi cộng 1, thứ tự không giảm của dãy vẫn thỏa mãn: $w \le w + 1 \le w_{\text{next}}$! Đồng thời, việc cộng 1 vào cha `p = u.parent` duy trì đúng bất biến $w(p) = w(p.\text{left}) + w(p.\text{right})$.
-   - Lặp lại bước này cho `p` cho đến khi chạm gốc. Khi tới gốc, mọi nút đã được cập nhật và tính chất anh em được bảo toàn hoàn toàn.
+   Gọi $w = u.\text{weight}$, $p = u.\text{parent}$ và `highest` là nút có `order` **lớn nhất** trong khối các nút cùng trọng số $w$.
 
-Ngoài chứng minh lý thuyết, bộ kiểm thử [`tests/test_ziplab.py`](../tests/test_ziplab.py) gọi hàm `verify_sibling_property()` **sau từng byte một** trên cả phía nén và phía giải nén với dữ liệu ngẫu nhiên, văn bản tiếng Việt và phân phối lệch — tất cả đều đạt 100%. $\square$
+   **(2a) `highest` không phải là cha của `u`** (có thể chính là `u`).
+   - *Hoán đổi (nếu `u ≠ highest`):* đổi chỗ hai cây con tại `u` và `highest`, giữ nguyên số `order` của từng *vị trí*. Hai nút có **cùng trọng số $w$** nên dãy trọng số theo `order` **không thay đổi**, và các cặp vị trí anh em $(v_{2j-1}, v_{2j})$ **không thay đổi**. Phép đổi hợp lệ vì `highest` không thể là tổ tiên khác của $u$: tổ tiên $g$ phía trên $p$ có $w(g) = w(p) + w(\text{anh em của } p) > w(p) \ge w$, do anh em của $p$ có trọng số dương: chỉ `NYT` và các nút vừa tách mới có trọng số 0, mà anh em của `NYT` là $v_2$ luôn là lá (con phải có `order` thấp hơn cha, trong khi dưới $v_2$ chỉ còn $v_1$) nên không thể là $p$.
+   - *Tăng `u.weight` lên $w + 1$:* `u` đứng ở **cuối khối** trọng số $w$, nên nút ngay sau nó có trọng số $\ge w + 1$. Dãy vẫn không giảm.
+
+   **(2b) `highest` chính là cha $p$ của `u`.**  
+   Khi đó $w(p) = w(u)$, nên anh em của $u$ có trọng số 0, tức là `NYT`. Theo Bổ đề 2, $u = v_2$ và $p = v_3$ đứng **liền kề** nhau. Thuật toán không hoán đổi mà tăng $u$ tại chỗ. Lúc này bất đẳng thức $w(v_2) \le w(v_3)$ **tạm thời bị vi phạm** ($w + 1 > w$). Bước lặp kế tiếp xử lý đúng nút $p$: nó là nút cao nhất khối $w$ nên không bị hoán đổi, và được tăng lên $w + 1$. Khi đó $w(v_2) = w(v_3) = w + 1 \le w(v_4)$, thứ tự được khôi phục. Vậy hai bước liên tiếp này, xét gộp lại, vẫn bảo toàn tính chất anh em.
+
+   Lặp lại cho nút cha đến khi tăng xong gốc. Mỗi nút trên đường đi được cộng đúng 1, nên khi kết thúc ta lại có $w(\text{cha}) = w(\text{trái}) + w(\text{phải})$ tại mọi nút trong, và tính chất anh em đúng trên toàn cây. $\square$
+
+Ngoài chứng minh lý thuyết, bộ kiểm thử [`tests/test_ziplab.py`](../tests/test_ziplab.py) gọi hàm `verify_sibling_property()` **sau từng byte một** trên cả phía nén và phía giải nén với dữ liệu ngẫu nhiên, văn bản tiếng Việt và phân phối lệch — tất cả đều đạt 100%.
 
 ---
 
@@ -182,7 +198,7 @@ Mỗi tệp `.zlab` gồm header cố định **24 byte (big-endian)** nối ti�
 | 0 | 4 B | `magic` | Chuỗi ASCII `ZLAB` (`5A 4C 41 42`) |
 | 4 | 1 B | `version` | Phiên bản định dạng (`0x01`) |
 | 5 | 1 B | `mode` | `0`: Huffman tĩnh, `1`: Huffman thích nghi FGK, `2`: LZ77+Huffman, `3`: Mã số học |
-| 6 | 1 B | `flags` | Bit 0 = `1` nếu là archive thư mục nhiều tệp |
+| 6 | 1 B | `flags` | Bit 0 = `1` nếu là archive thư mục nhiều tệp (thư mục rỗng được lưu thành mục có đường dẫn kết thúc bằng `/`) |
 | 7 | 1 B | `reserved` | Dự phòng (`0x00`) |
 | 8 | 8 B | `orig_size` | Kích thước dữ liệu gốc (`uint64`) |
 | 16 | 4 B | `crc32` | Mã kiểm tra IEEE 802.3 CRC-32 của dữ liệu gốc (`uint32`) |
@@ -194,4 +210,4 @@ Mỗi tệp `.zlab` gồm header cố định **24 byte (big-endian)** nối ti�
 ## Hướng mở rộng
 
 1. **Mã số học (Arithmetic Coding):** Huffman bị chặn dưới bởi độ dài nguyên tối thiểu 1 bit/ký tự. Khi nguồn có phân phối rất lệch (ví dụ tệp `skewed_signal.bin`: 96% byte `0x00`, 4% byte `0x01`), entropy $H \approx 0.24$ bits/byte nên Huffman tĩnh luôn cần $\ge 1.00$ bit/byte, trong khi Arithmetic Coding ([`ziplab/arithmetic.py`](../ziplab/arithmetic.py)) tiệm cận sát $H$ (~0.25 bits/byte, nhỏ hơn gấp ~4 lần!).
-2. **Đọc & ghi chuẩn gzip (RFC 1952):** Module [`ziplab/gzip_codec.py`](../ziplab/gzip_codec.py) đóng gói header 10 byte (`1F 8B 08 ...`), trường `FNAME`, luồng DEFLATE (RFC 1951), và trailer 8 byte (`CRC-32` + `ISIZE`), đã được kiểm thử tương thích hai chiều trực tiếp với lệnh GNU `gzip`.
+2. **Đọc & ghi chuẩn gzip (RFC 1952):** Module [`ziplab/gzip_codec.py`](../ziplab/gzip_codec.py) đóng gói header 10 byte (`1F 8B 08 ...`), trường `FNAME`, và trailer 8 byte (`CRC-32` + `ISIZE`), đọc được tệp gồm nhiều member, và đã được kiểm thử tương thích hai chiều với lệnh GNU `gzip`. Riêng luồng DEFLATE (RFC 1951) bên trong do thư viện chuẩn `zlib` của Python xử lý, không phải phần tự cài đặt.

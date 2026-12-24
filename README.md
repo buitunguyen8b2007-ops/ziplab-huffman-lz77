@@ -20,8 +20,8 @@
 | **F3** | Hiển thị cây Huffman, bảng mã, entropy $H$, độ dài trung bình $L$ | CLI `ziplab tree` + Web SVG tương tác có zoom/pan, bảng mã chính tắc, đồng hồ bất đẳng thức Kraft & cận $[H, H+1)$ |
 | **F4** | Báo cáo tỷ lệ nén, tốc độ, so sánh với `gzip`, `zstd`, `xz` | `scripts/benchmark.py` đo thực tế và xuất `docs/data/benchmarks.json` hiển thị biểu đồ tương tác |
 | **T1–T4** | Cài đặt chuẩn + chứng minh toán học | Đầy đủ trong [`docs/proofs.md`](docs/proofs.md) và tab **Thuật toán & Chứng minh** trên web |
-| **N1–N2** | Corpus chuẩn + 5 loại tệp tự chọn + SHA-256 + biểu đồ đánh đổi | 8 tệp mẫu trong `sample_data/`, kiểm chứng SHA-256 100%, biểu đồ Pareto Tỷ lệ nén – Thời gian |
-| **Mở rộng** | Mã số học & gzip RFC 1952 | Arithmetic Coding 32-bit (`ziplab/arithmetic.py`) + đọc/ghi `.gz` chuẩn RFC 1952 (`ziplab/gzip_codec.py`) |
+| **N1–N2** | Corpus chuẩn + 5 loại tệp tự chọn + SHA-256 + biểu đồ đánh đổi | 11 tệp Canterbury Corpus nguyên bản + 6 tệp tự chọn trong `sample_data/` ([nguồn](sample_data/README.md)), kiểm chứng SHA-256 100%, biểu đồ Pareto Tỷ lệ nén – Thời gian |
+| **Mở rộng** | Mã số học & gzip RFC 1952 | Arithmetic Coding 32-bit (`ziplab/arithmetic.py`) + đọc/ghi `.gz` chuẩn RFC 1952 (`ziplab/gzip_codec.py`; tự cài phần vỏ RFC 1952, luồng DEFLATE bên trong dùng `zlib` của Python) |
 
 ---
 
@@ -43,9 +43,10 @@ ziplab-huffman-lz77/
 │   └── cli.py                  # Giao diện dòng lệnh
 ├── tests/test_ziplab.py        # Bộ kiểm thử pytest tự động
 ├── scripts/
-│   ├── generate_samples.py     # Sinh dữ liệu mẫu N1 (5 loại tệp + Canterbury-style + skewed)
+│   ├── generate_samples.py     # Sinh 5 tệp mẫu tổng hợp (mã nguồn, CSV, BMP, gz, skewed)
 │   └── benchmark.py            # Chạy benchmark so sánh với gzip / zstd / xz
-├── sample_data/                # Dữ liệu mẫu kiểm thử
+├── sample_data/                # Dữ liệu mẫu (nguồn gốc: sample_data/README.md)
+│   └── canterbury/             # 11 tệp Canterbury Corpus nguyên bản + SHA1SUM
 └── docs/                       # Ứng dụng Web tĩnh triển khai lên GitHub Pages
     ├── index.html
     ├── styles.css
@@ -67,7 +68,7 @@ ziplab-huffman-lz77/
 # Chạy kiểm thử tự động (gồm kiểm tra bất biến sibling property từng byte)
 pytest -v
 
-# Sinh dữ liệu mẫu và chạy benchmark
+# Sinh dữ liệu mẫu và chạy benchmark (cần gzip, zstd, xz; mất vài phút)
 python3 scripts/generate_samples.py
 python3 scripts/benchmark.py
 

@@ -169,16 +169,21 @@ def decompress_bytes(blob: bytes, verify_crc: bool = True, check_invariant: bool
     orig_size = meta["original_size"]
 
     t0 = time.perf_counter()
-    if mode_id == MODE_STATIC_HUFFMAN:
-        raw = decode_static_huffman(payload, orig_size)
-    elif mode_id == MODE_ADAPTIVE_HUFFMAN:
-        raw = decode_adaptive_huffman(payload, orig_size, check_invariant=check_invariant)
-    elif mode_id == MODE_LZ77_HUFFMAN:
-        raw = decode_lz77_huffman(payload, orig_size)
-    elif mode_id == MODE_ARITHMETIC:
-        raw = decode_arithmetic(payload, orig_size)
-    else:
-        raise ValueError(f"Unsupported mode: {mode_id}")
+    try:
+        if mode_id == MODE_STATIC_HUFFMAN:
+            raw = decode_static_huffman(payload, orig_size)
+        elif mode_id == MODE_ADAPTIVE_HUFFMAN:
+            raw = decode_adaptive_huffman(payload, orig_size, check_invariant=check_invariant)
+        elif mode_id == MODE_LZ77_HUFFMAN:
+            raw = decode_lz77_huffman(payload, orig_size)
+        elif mode_id == MODE_ARITHMETIC:
+            raw = decode_arithmetic(payload, orig_size)
+        else:
+            raise ValueError(f"Unsupported mode: {mode_id}")
+    except EOFError as exc:
+        raise ValueError("Corrupted .zlab payload: unexpected end of bitstream") from exc
+    except (MemoryError, OverflowError) as exc:
+        raise ValueError(f"Corrupted .zlab header: cannot allocate {orig_size} bytes") from exc
     decomp_ms = (time.perf_counter() - t0) * 1000.0
 
     actual_crc = crc32(raw)
@@ -196,19 +201,26 @@ def decompress_bytes(blob: bytes, verify_crc: bool = True, check_invariant: bool
 
 
 def pack_directory(dir_path: str | os.PathLike) -> Tuple[bytes, List[str]]:
-    """Serialize a directory tree deterministically into a ZipLab bundle."""
+    """Serialize a directory tree deterministically into a ZipLab bundle.
+
+    Empty directories are stored as zero-length entries whose path ends with "/".
+    """
     base = Path(dir_path).resolve()
     if not base.is_dir():
         raise NotADirectoryError(f"Not a directory: {base}")
 
-    files = sorted(p for p in base.rglob("*") if p.is_file())
+    files = sorted(p for p in base.rglob("*") if p.is_file() or (p.is_dir() and not any(p.iterdir())))
     out = bytearray()
     out.extend(struct.pack(">I", len(files)))
     rel_names: List[str] = []
     for p in files:
         rel = p.relative_to(base).as_posix()
+        if p.is_dir():
+            rel += "/"
+            content = b""
+        else:
+            content = p.read_bytes()
         rel_bytes = rel.encode("utf-8")
-        content = p.read_bytes()
         out.extend(struct.pack(">H", len(rel_bytes)))
         out.extend(rel_bytes)
         out.extend(struct.pack(">Q", len(content)))
@@ -245,6 +257,9 @@ def unpack_directory(bundle: bytes, out_dir: str | os.PathLike) -> List[str]:
         dest = (target_root / rel).resolve()
         if not str(dest).startswith(str(target_root) + os.sep) and dest != target_root:
             raise ValueError(f"Unsafe archive path detected: {rel}")
+        if rel.endswith("/"):
+            dest.mkdir(parents=True, exist_ok=True)
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
         extracted.append(rel)

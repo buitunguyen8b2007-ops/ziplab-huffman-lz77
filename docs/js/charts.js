@@ -109,14 +109,16 @@
     const mapY = (r) => pad.top + innerH - (r / maxRatio) * innerH;
 
     // X ticks
-    const xTicks = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000].filter(
-      (v) => Math.log10(v) >= minLogT && Math.log10(v) <= maxLogT
-    );
+    // Use 1-2-5 ticks on short ranges, powers of ten once the range spans > 2 decades
+    const mantissas = maxLogT - minLogT > 2 ? [1] : [1, 2, 5];
+    const xTicks = [-1, 0, 1, 2, 3, 4, 5]
+      .flatMap((e) => mantissas.map((m) => m * 10 ** e))
+      .filter((v) => Math.log10(v) >= minLogT && Math.log10(v) <= maxLogT);
     const gridX = xTicks
       .map((v) => {
         const x = mapX(v);
         return `<line x1="${x}" y1="${pad.top}" x2="${x}" y2="${pad.top + innerH}" class="chart-grid" />
-                <text x="${x}" y="${pad.top + innerH + 18}" text-anchor="middle" class="chart-axis">${v}ms</text>`;
+                <text x="${x}" y="${pad.top + innerH + 18}" text-anchor="middle" class="chart-axis">${v >= 1000 ? v / 1000 + "s" : +v.toFixed(1) + "ms"}</text>`;
       })
       .join("");
 
