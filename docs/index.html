@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZipLab — Công cụ nén tệp Huffman, FGK &amp; LZ77 (Đề tài 30)</title>
+  <meta name="description" content="ZipLab: Công cụ nén dữ liệu không mất thông tin tương tác trên trình duyệt — Huffman tĩnh chính tắc, Huffman thích nghi FGK, LZ77 + Huffman, Mã số học, kiểm tra CRC-32, trực quan hóa cây và chứng minh toán học T1–T4." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230B315E'/%3E%3Ccircle cx='16' cy='7' r='3' fill='%23fff'/%3E%3Ccircle cx='9' cy='17' r='2.8' fill='%23fff'/%3E%3Ccircle cx='23' cy='17' r='2.8' fill='%23d4a74a'/%3E%3Ccircle cx='6' cy='26' r='2.2' fill='%234fd1c5'/%3E%3Ccircle cx='13' cy='26' r='2.2' fill='%23fff'/%3E%3Cpath d='M14.2 9.4L10.6 14.5M17.8 9.4L21.4 14.5M8.2 19.6L6.7 23.9M10.1 19.6L12.1 23.9' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- KaTeX for crisp mathematical proofs (gracefully degrades if offline) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="4" r="2.2" />
+            <circle cx="6" cy="12" r="2.2" />
+            <circle cx="18" cy="12" r="2.2" />
+            <circle cx="4" cy="20" r="1.8" />
+            <circle cx="10" cy="20" r="1.8" />
+            <path d="M10.5 5.6L7.5 10.2M13.5 5.6L16.5 10.2M5.4 14.1L4.4 18.2M6.9 14.1L9.2 18.2" />
+          </svg>
+        </div>
+        <div>
+          <h1>ZipLab — Nén tệp Huffman &amp; LZ77</h1>
+          <p class="header-sub">Đề tài 30 · Học phần Toán rời rạc · Trường Đại học Việt Nhật (VNU-VJU) – ĐHQGHN</p>
+        </div>
+      </div>
+      <div class="header-links">
+        <a class="btn-header" href="https://github.com/buitunguyen8b2007-ops/ziplab-huffman-lz77" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          Mã nguồn GitHub
+        </a>
+        <a class="btn-header" href="proofs.md" target="_blank" rel="noopener">Tài liệu chứng minh (.md)</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="tab-bar-wrap">
+    <nav class="tab-bar" role="tablist" aria-label="Điều hướng ZipLab">
+      <button type="button" class="tab-btn active" data-tab="workbench" role="tab" aria-selected="true">Nén &amp; Giải nén</button>
+      <button type="button" class="tab-btn" data-tab="tree" role="tab" aria-selected="false">Cây Huffman &amp; Kraft</button>
+      <button type="button" class="tab-btn" data-tab="lz77" role="tab" aria-selected="false">Cửa sổ trượt LZ77</button>
+      <button type="button" class="tab-btn" data-tab="benchmarks" role="tab" aria-selected="false">Đánh giá hiệu năng</button>
+      <button type="button" class="tab-btn" data-tab="proofs" role="tab" aria-selected="false">Thuật toán &amp; Chứng minh</button>
+    </nav>
+  </div>
+
+  <main class="main-wrap">
+    <!-- TAB 1: WORKBENCH -->
+    <section id="tab-workbench" class="tab-panel active" role="tabpanel">
+      <div class="panel-head">
+        <div>
+          <h2>Phòng thí nghiệm nén &amp; giải nén (F1, F2)</h2>
+          <p>Nén dữ liệu trực tiếp trên trình duyệt sang định dạng nhị phân <code>.zlab</code> tương thích 100% với thư viện Python CLI — kèm kiểm chứng CRC-32 IEEE 802.3, SHA-256 và mô phỏng tấn công lật bit.</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="surface">
+          <div class="surface-title">
+            <span>Đầu vào (Văn bản, Tệp hoặc Thư mục)</span>
+            <span id="inputMeta" class="badge badge-info">0 byte</span>
+          </div>
+
+          <div class="mode-strip" role="group" aria-label="Chế độ nén">
+            <button type="button" class="mode-btn" data-mode="0">Huffman tĩnh</button>
+            <button type="button" class="mode-btn" data-mode="1">Huffman thích nghi (FGK)</button>
+            <button type="button" class="mode-btn active" data-mode="2">LZ77 + Huffman</button>
+            <button type="button" class="mode-btn" data-mode="3">Mã số học (mở rộng)</button>
+          </div>
+
+          <div class="preset-row">
+            <span class="preset-label">Mẫu thử nhanh:</span>
+            <button type="button" class="btn-chip" data-preset="vn">Tiếng Việt UTF-8</button>
+            <button type="button" class="btn-chip" data-preset="repeat">Văn bản lặp LZ77</button>
+            <button type="button" class="btn-chip" data-preset="skewed">Phân phối lệch 96/4</button>
+            <button type="button" class="btn-chip" data-preset="code">Mã nguồn Python</button>
+          </div>
+
+          <textarea id="inputText" class="code-input" spellcheck="false" aria-label="Văn bản cần nén"></textarea>
+
+          <div id="dropzone" class="dropzone">
+            <div class="dropzone-text">
+              Kéo thả tệp bất kỳ để nén, hoặc thả tệp <code>.zlab</code> để giải nén &amp; kiểm tra CRC-32.
+            </div>
+            <div class="dropzone-actions">
+              <label class="btn" style="cursor:pointer;">
+                Chọn tệp
+                <input id="fileInput" type="file" hidden />
+              </label>
+              <label class="btn" style="cursor:pointer;">
+                Đóng gói thư mục
+                <input id="dirInput" type="file" webkitdirectory multiple hidden />
+              </label>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button type="button" id="btnCompress" class="btn btn-primary">Nén &amp; Phân tích</button>
+            <button type="button" id="btnDownloadZlab" class="btn btn-teal">Tải tệp .zlab</button>
+            <button type="button" id="btnDownloadGzip" class="btn">Tải .gz (RFC 1952)</button>
+            <button type="button" id="btnTamperTest" class="btn btn-danger-outline">Thử lật 1 bit (CRC-32)</button>
+          </div>
+          <div id="workbenchStatus"></div>
+        </div>
+
+        <div class="surface">
+          <div class="surface-title">
+            <span>Kết quả đo lường &amp; Toàn vẹn</span>
+            <span id="boundBadge" class="badge badge-pass">SHA-256 OK</span>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Kích thước gốc</div>
+              <div class="kpi-val" id="kpiOrig">—</div>
+              <div class="kpi-sub" id="kpiSyms">|Σ| = — ký tự byte</div>
+            </div>
+            <div class="kpi-card navy">
+              <div class="kpi-label">Kích thước .zlab</div>
+              <div class="kpi-val" id="kpiComp">—</div>
+              <div class="kpi-sub" id="kpiSaving">Tiết kiệm: —</div>
+            </div>
+            <div class="kpi-card teal">
+              <div class="kpi-label">Tỷ lệ nén</div>
+              <div class="kpi-val" id="kpiRatio">—</div>
+              <div class="kpi-sub" id="kpiBpb">— bit/byte</div>
+            </div>
+            <div class="kpi-card amber">
+              <div class="kpi-label">Entropy H / Độ dài TB L</div>
+              <div class="kpi-val" id="kpiEntropy">—</div>
+              <div class="kpi-sub" id="kpiKraft">Tổng Kraft: —</div>
+            </div>
+          </div>
+
+          <div style="margin-top:16px;">
+            <div class="surface-title" style="margin-bottom:6px; font-size:0.86rem;">
+              <span>Cấu trúc Header <code>.zlab</code> (24 byte big-endian)</span>
+              <span id="crcDisplay" style="font-family:var(--font-mono); font-size:0.78rem; color:var(--teal);">CRC-32: —</span>
+            </div>
+            <div id="headerHex" class="hex-strip"></div>
+          </div>
+
+          <div style="margin-top:16px;">
+            <div class="surface-title" style="margin-bottom:6px; font-size:0.86rem;">
+              <span>So sánh nhanh 4 chế độ trên dữ liệu hiện tại</span>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Chế độ</th>
+                    <th class="num">.zlab (B)</th>
+                    <th class="num">Tỷ lệ</th>
+                    <th class="num">L (b/sym)</th>
+                  </tr>
+                </thead>
+                <tbody id="liveCompareBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: HUFFMAN TREE & KRAFT -->
+    <section id="tab-tree" class="tab-panel" role="tabpanel">
+      <div class="panel-head">
+        <div>
+          <h2>Cây Huffman, Bảng mã chính tắc &amp; Bất đẳng thức Kraft (F3, T1–T3)</h2>
+          <p>Nhấp vào một lá trên cây hoặc một hàng trong bảng mã để làm nổi bật đường đi từ gốc tới lá. Mọi độ dài tuân thủ chặt chẽ $\sum 2^{-\ell_a} \le 1$ và $H \le L_{\text{Huff}} &lt; H + 1$.</p>
+        </div>
+      </div>
+
+      <div class="grid-equal" style="margin-bottom:18px;">
+        <div class="meter-box">
+          <div class="meter-title">
+            <span>Bất đẳng thức Kraft: $\sum_{a \in \Sigma} 2^{-\ell_a} \le 1$</span>
+            <span id="kraftValText" class="badge badge-pass">—</span>
+          </div>
+          <div class="bound-track">
+            <div id="kraftBar" class="bound-zone" style="left:0; width:0%;"></div>
+          </div>
+          <div class="bound-caption">
+            <span>0.0000</span>
+            <span id="kraftDetail">Cây nhị phân đầy đủ đạt dấu bằng = 1.0</span>
+            <span>1.0000</span>
+          </div>
+        </div>
+
+        <div class="meter-box">
+          <div class="meter-title">
+            <span>Cận Shannon: $H \le L_{\text{Huff}} &lt; H + 1$</span>
+            <span id="shannonValText" class="badge badge-pass">—</span>
+          </div>
+          <div class="bound-track">
+            <div id="shannonZone" class="bound-zone"></div>
+            <div id="shannonMarker" class="bound-marker"></div>
+          </div>
+          <div class="bound-caption">
+            <span id="shannonLeft">H = —</span>
+            <span id="shannonMid">L = —</span>
+            <span id="shannonRight">H+1 = —</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="surface">
+        <div class="surface-title">
+          <span>Sơ đồ cây nhị phân Huffman (cuộn để zoom, kéo để di chuyển)</span>
+          <span id="selectedPathInfo" class="badge badge-info">Nhấp lá để xem đường đi</span>
+        </div>
+        <div id="treeContainer"></div>
+      </div>
+
+      <div class="surface">
+        <div class="surface-title">
+          <span>Bảng mã Huffman chính tắc (sắp xếp theo độ dài ↑, rồi ký tự ↑)</span>
+          <span id="tableCountBadge" class="badge badge-info">0 ký tự</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Byte</th>
+                <th>Ký tự</th>
+                <th class="num">Tần suất</th>
+                <th class="num">Xác suất $p_a$</th>
+                <th class="num">Độ dài $\ell_a$</th>
+                <th>Từ mã chính tắc</th>
+                <th class="num">$2^{-\ell_a}$</th>
+              </tr>
+            </thead>
+            <tbody id="codeTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: LZ77 SLIDING WINDOW -->
+    <section id="tab-lz77" class="tab-panel" role="tabpanel">
+      <div class="panel-head">
+        <div>
+          <h2>Mô phỏng cửa sổ trượt LZ77 &amp; Bảng băm khớp chuỗi (T4)</h2>
+          <p>Trực quan hóa cách LZ77 thay thế các chuỗi lặp bằng cặp <code>(khoảng cách lùi d, độ dài l)</code> trong cửa sổ trượt $[pos - W, pos)$. Di chuột lên các thẻ màu hổ phách để đối chiếu vị trí khớp nguồn.</p>
+        </div>
+      </div>
+
+      <div class="surface">
+        <div class="lz-controls">
+          <label class="slider-group">
+            <span>Cửa sổ trượt <code>W</code>:</span>
+            <input type="range" id="lzWindowSlider" min="32" max="4096" step="32" value="256" />
+            <strong id="lzWindowVal" style="font-family:var(--font-mono); min-width:54px;">256 B</strong>
+          </label>
+          <label class="slider-group">
+            <span>Độ dài khớp tối thiểu <code>min_match</code>:</span>
+            <input type="range" id="lzMinMatchSlider" min="3" max="8" step="1" value="3" />
+            <strong id="lzMinMatchVal" style="font-family:var(--font-mono);">3 B</strong>
+          </label>
+        </div>
+        <div id="lz77Container"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: BENCHMARKS -->
+    <section id="tab-benchmarks" class="tab-panel" role="tabpanel">
+      <div class="panel-head">
+        <div>
+          <h2>Đánh giá hiệu năng thực tế: ZipLab vs gzip &amp; xz (F4, N1, N2)</h2>
+          <p id="benchMetaText">Số liệu được đo thực tế bằng Python 3 trên 8 tệp mẫu (corpus kiểu Canterbury + 5 loại tệp tự chọn: văn bản tiếng Việt, mã nguồn, CSV, ảnh BMP, tệp đã nén + tín hiệu siêu lệch mở rộng).</p>
+        </div>
+      </div>
+
+      <div class="surface">
+        <div class="chart-toolbar">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
+            <label for="benchFileSelect" style="font-size:0.85rem; font-weight:600; color:var(--navy);">Chọn tệp dữ liệu:</label>
+            <select id="benchFileSelect" class="ui-select"></select>
+          </div>
+          <div class="mode-strip" style="margin:0;">
+            <button type="button" class="mode-btn bench-metric active" data-metric="bits_per_byte">Bit / byte</button>
+            <button type="button" class="mode-btn bench-metric" data-metric="ratio">Tỷ lệ nén (×)</button>
+            <button type="button" class="mode-btn bench-metric" data-metric="compress_ms">Thời gian nén</button>
+          </div>
+        </div>
+        <div id="benchFileSummary" class="status-banner info" style="margin-top:0; margin-bottom:14px;"></div>
+        <div id="barChartContainer"></div>
+      </div>
+
+      <div class="grid-equal" style="margin-top:18px;">
+        <div class="surface">
+          <div class="surface-title">
+            <span>Biểu đồ đánh đổi Tỷ lệ nén – Thời gian (N2)</span>
+          </div>
+          <div id="paretoChartContainer"></div>
+          <div class="legend-inline" style="margin-top:8px;">
+            <span><span class="legend-dot" style="background:#0B315E;"></span>ZipLab (đặc)</span>
+            <span><span class="legend-dot" style="background:#fff; border:2px solid #475569;"></span>Công cụ hệ thống: gzip / xz (rỗng)</span>
+          </div>
+        </div>
+
+        <div class="surface">
+          <div class="surface-title">
+            <span>Ảnh hưởng kích thước cửa sổ LZ77 — T4 (<code>source_code.py</code>)</span>
+          </div>
+          <div id="windowChartContainer"></div>
+          <div class="legend-inline" style="margin-top:8px;">
+            <span><span class="legend-dot" style="background:#0E7C6B;"></span>Tỷ lệ nén (trục trái)</span>
+            <span><span class="legend-dot" style="background:#B45309;"></span>Thời gian nén ms (trục phải, nét đứt)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="surface">
+        <div class="surface-title">
+          <span>Bảng kiểm nghiệm SHA-256 &amp; cận Shannon $H \le L &lt; H+1$</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Thuật toán</th>
+                <th class="num">Kích thước nén</th>
+                <th class="num">Tỷ lệ</th>
+                <th class="num">Tiết kiệm</th>
+                <th class="num">Bit/Byte</th>
+                <th class="num">L (b/sym)</th>
+                <th class="num">Nén (ms)</th>
+                <th class="num">Giải nén (ms)</th>
+                <th>Kiểm chứng</th>
+              </tr>
+            </thead>
+            <tbody id="benchTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: ALGORITHMS & PROOFS -->
+    <section id="tab-proofs" class="tab-panel" role="tabpanel">
+      <div class="panel-head">
+        <div>
+          <h2>Thuật toán &amp; Chứng minh Toán học (T1–T4 &amp; Mở rộng)</h2>
+          <p>Trình bày đầy đủ các bổ đề, định lý tối ưu và phân tích độ phức tạp theo đúng đề bài Toán rời rạc — kèm đặc tả định dạng tệp <code>.zlab</code>.</p>
+        </div>
+      </div>
+
+      <details class="proof-card" open>
+        <summary><span>T1. Thuật toán Huffman $O(|\Sigma|\log|\Sigma|)$ &amp; Chứng minh tính tối ưu</span><span class="badge badge-info">Tham lam &amp; Trao đổi</span></summary>
+        <div class="proof-body">
+          <p><strong>Độ phức tạp (min-heap):</strong> Với $|\Sigma| = n$ ký tự, bước dựng heap tốn $O(n)$. Vòng lặp gộp chạy đúng $n - 1$ lần, mỗi lần thực hiện 2 phép <code>heappop</code> và 1 phép <code>heappush</code> trên heap tối đa $n$ phần tử, tốn $O(\log n)$. Duyệt DFS suy ra độ dài từ mã trên $2n - 1$ đỉnh tốn $O(n)$. Tổng cộng: <strong>$O(|\Sigma|\log|\Sigma|)$</strong>, bộ nhớ $O(|\Sigma|)$.</p>
+          <h4>Bổ đề (Hai ký tự tần suất nhỏ nhất là anh em ở độ sâu lớn nhất)</h4>
+          <p>Cho $x, y \in \Sigma$ thỏa $p_x \le p_y \le p_a$ với mọi $a \notin \{x, y\}$. Xét cây tối ưu bất kỳ $T$ có độ sâu lớn nhất $d$, và cặp lá anh em $b, c$ ở độ sâu $d$ với $p_b \le p_c$. Hoán đổi $x$ với $b$ tạo cây $T_1$:</p>
+          <div class="math-block">$$B(T) - B(T_1) = (p_b - p_x)\bigl(d - \ell_x(T)\bigr) \ge 0$$</div>
+          <p>Tương tự hoán đổi $y$ với $c$ tạo cây $T'$ thỏa $B(T') \le B(T_1) \le B(T)$. Do $T$ tối ưu nên $B(T') = B(T)$ và $x, y$ là anh em ở độ sâu lớn nhất.</p>
+          <h4>Quy nạp tối ưu</h4>
+          <p>Cơ sở $n = 2$ hiển nhiên. Giả sử đúng với $n - 1$. Gộp $\{x, y\}$ thành ký tự $z$ có tần suất $p_z = p_x + p_y$, ta có hệ thức $B(T) = B(T_{\text{sub}}) + p_x + p_y$. Cây Huffman tối ưu trên $\Sigma'$ suy ra cây Huffman tối ưu trên $\Sigma$. $\square$</p>
+        </div>
+      </details>
+
+      <details class="proof-card">
+        <summary><span>T2. Bất đẳng thức Kraft &amp; Cận Entropy $H \le L_{\text{Huff}} &lt; H + 1$</span><span class="badge badge-pass">Chứng minh hai chiều</span></summary>
+        <div class="proof-body">
+          <h4>Bất đẳng thức Kraft</h4>
+          <div class="math-block">$$\sum_{i=1}^{n} 2^{-\ell_i} \le 1$$</div>
+          <p><strong>Chiều thuận ($\Rightarrow$):</strong> Mỗi từ mã độ dài $\ell_i$ trong cây tiền tố chiếm trọn $2^{\ell_{\max} - \ell_i}$ lá tiềm năng ở độ sâu $\ell_{\max}$. Các tập lá này đôi một rời nhau nên $\sum_i 2^{\ell_{\max}-\ell_i} \le 2^{\ell_{\max}}$, chia hai vế cho $2^{\ell_{\max}}$ thu được điều phải chứng minh.</p>
+          <p><strong>Chiều nghịch ($\Leftarrow$):</strong> Sắp $\ell_1 \le \dots \le \ell_n$. Khi chọn đến $c_k$, số lá ở mức $\ell_k$ bị chặn là $\sum_{i=1}^{k-1} 2^{\ell_k-\ell_i} &lt; 2^{\ell_k}\sum_{i=1}^n 2^{-\ell_i} \le 2^{\ell_k}$, luôn còn ít nhất một nút khả dụng để gán $c_k$.</p>
+          <h4>Cận dưới ($H \le L$) &amp; Cận trên ($L_{\text{Huff}} &lt; H + 1$)</h4>
+          <p>Áp dụng $\ln x \le x - 1$ với $Z = \sum_a 2^{-\ell_a} \le 1$:</p>
+          <div class="math-block">$$H - L = \sum_a p_a \log_2 \frac{2^{-\ell_a}}{p_a} \le \frac{1}{\ln 2}\left(\sum_a 2^{-\ell_a} - \sum_a p_a\right) = \frac{Z - 1}{\ln 2} \le 0 \implies H \le L$$</div>
+          <p>Chọn độ dài Shannon–Fano $\ell_a^* = \lceil -\log_2 p_a \rceil$. Dãy này thỏa $\sum_a 2^{-\ell_a^*} \le \sum_a p_a = 1$ nên tồn tại mã tiền tố tương ứng. Do Huffman tối ưu:</p>
+          <div class="math-block">$$L_{\text{Huff}} \le \sum_a p_a \ell_a^* &lt; \sum_a p_a(-\log_2 p_a + 1) = H + 1$$</div>
+        </div>
+      </details>
+
+      <details class="proof-card">
+        <summary><span>T3. Mã Huffman chính tắc (Canonical Huffman) &amp; Tính duy nhất</span><span class="badge badge-info">Nửa khoảng nhị phân</span></summary>
+        <div class="proof-body">
+          <p>Sắp xếp các ký tự theo khóa <code>(length ASC, symbol ASC)</code> và sinh mã xác định:</p>
+          <div class="math-block">$$c_1 = 0, \qquad c_i = (c_{i-1} + 1) \ll (\ell_i - \ell_{i-1})$$</div>
+          <p>Thứ tự toàn phần đảm bảo dãy sắp xếp là <strong>duy nhất</strong>, nên ánh xạ $\{ \ell_a \} \mapsto \{ c_a \}$ hoàn toàn xác định. Ánh xạ mỗi mã sang nửa khoảng nhị phân $I_i = [r_i, r_i + 2^{-\ell_i})$ với $r_i = \sum_{j=1}^{i-1} 2^{-\ell_j}$: các $I_i$ đôi một rời nhau (không tiền tố) và nằm gọn trong $[0, 1)$ (không tràn bit) nhờ bất đẳng thức Kraft $\sum 2^{-\ell_j} \le 1$. Nhờ đó tệp <code>.zlab</code> chỉ cần lưu <code>(symbol, length)</code>.</p>
+        </div>
+      </details>
+
+      <details class="proof-card">
+        <summary><span>T4. LZ77 Bảng băm &amp; Tính chất anh em trong Huffman thích nghi (FGK)</span><span class="badge badge-warn">Độ phức tạp &amp; Bất biến</span></summary>
+        <div class="proof-body">
+          <h4>Phân tích độ phức tạp LZ77 theo cửa sổ trượt $W$</h4>
+          <p>Sử dụng bảng băm 3 byte gồm $2^{15}$ bucket liên kết ngược qua mảng <code>prev</code>, giới hạn chuỗi va chạm tối đa $C = 64$ và chiều dài khớp tối đa $M = 258$. Thời gian trung bình $O(n \cdot \bar{c})$ (gần tuyến tính), thời gian xấu nhất bị chặn bởi $O(n \cdot C \cdot M)$ thay vì $O(n \cdot W \cdot M)$ như tìm vét cạn. Tăng $W$ mở rộng vùng tìm khớp giúp tăng tỷ lệ nén, đồng thời tăng bộ nhớ $O(W)$ và độ sâu chuỗi va chạm thực tế.</p>
+          <h4>Bảo toàn Tính chất anh em (Sibling Property) — FGK</h4>
+          <p>Mọi nút (trừ gốc) có anh em và khi liệt kê theo <code>order</code> tăng dần từ dưới lên trên, trái sang phải thì trọng số <strong>không giảm</strong> và mọi cặp liên tiếp $(v_{2j-1}, v_{2j})$ có cùng cha:</p>
+          <p><strong>1. Ký tự mới:</strong> Tách nút <code>NYT</code> (trọng số 0, đứng đầu dãy) thành hai con <code>new_nyt</code> (0) và <code>leaf(a)</code> (0). Hai con vẫn đứng cạnh nhau ở đầu dãy trọng số 0 nên bất biến được giữ nguyên.</p>
+          <p><strong>2. Tăng trọng số:</strong> Trước khi tăng <code>u.weight</code> từ $w$ lên $w+1$, hoán đổi cây con <code>u</code> với nút <code>highest</code> có <code>order</code> lớn nhất cùng trọng số $w$. Do cùng trọng số, dãy trọng số và các cặp anh em theo vị trí <code>order</code> không đổi. Vì <code>u</code> nay nằm ở <em>cuối khối</em> trọng số $w$, nút kế tiếp có trọng số $\ge w+1$ nên tăng <code>u.weight</code> lên $w+1$ vẫn giữ thứ tự không giảm!</p>
+          <p><em>Bộ kiểm thử <code>pytest</code> xác minh trực tiếp hàm <code>verify_sibling_property()</code> sau từng byte một trên cả quá trình nén và giải nén.</em></p>
+        </div>
+      </details>
+
+      <details class="proof-card">
+        <summary><span>Đặc tả .zlab (F1) &amp; Hướng mở rộng (Mã số học, RFC 1952 gzip)</span><span class="badge badge-pass">Tương thích Python ⇄ JS</span></summary>
+        <div class="proof-body">
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr><th>Offset</th><th>Size</th><th>Trường</th><th>Mô tả</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>0</code></td><td>4 B</td><td><code>magic</code></td><td>ASCII <code>ZLAB</code> (<code>5A 4C 41 42</code>)</td></tr>
+                <tr><td><code>4</code></td><td>1 B</td><td><code>version</code></td><td><code>0x01</code></td></tr>
+                <tr><td><code>5</code></td><td>1 B</td><td><code>mode</code></td><td><code>0</code>: Huffman tĩnh · <code>1</code>: FGK · <code>2</code>: LZ77+Huffman · <code>3</code>: Mã số học</td></tr>
+                <tr><td><code>6</code></td><td>1 B</td><td><code>flags</code></td><td>Bit 0 = <code>1</code> nếu là archive thư mục nhiều tệp</td></tr>
+                <tr><td><code>8</code></td><td>8 B</td><td><code>orig_size</code></td><td>Kích thước dữ liệu gốc (<code>uint64</code> big-endian)</td></tr>
+                <tr><td><code>16</code></td><td>4 B</td><td><code>crc32</code></td><td>Mã kiểm tra toàn vẹn IEEE 802.3 CRC-32</td></tr>
+                <tr><td><code>20</code></td><td>4 B</td><td><code>payload_size</code></td><td>Kích thước dữ liệu nén theo sau</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <h4>Mã số học (Arithmetic Coding) vs Huffman trên phân phối lệch</h4>
+          <p>Trên tệp <code>skewed_signal.bin</code> (16,384 B, 96% byte <code>0x00</code>, entropy $H = 0.236$ bit/byte): Huffman tĩnh bị chặn bởi độ dài nguyên tối thiểu <strong>1.000 b/B</strong> (2,080 B), trong khi <strong>Mã số học 32-bit</strong> đạt <strong>0.236 b/B</strong> (<strong>515 B</strong> — nén 31.8×, vượt cả <code>gzip</code> 899 B và <code>xz</code> 868 B!).</p>
+          <h4>Chuẩn gzip RFC 1952</h4>
+          <p>Thư viện Python (<code>ziplab/gzip_codec.py</code>) đọc/ghi trực tiếp định dạng <code>.gz</code> chuẩn RFC 1952 và đã qua kiểm thử tương thích hai chiều với GNU <code>gzip 1.12</code>. Trên web, nút <strong>Tải .gz</strong> tạo tệp RFC 1952 ngay trên trình duyệt bằng <code>CompressionStream('gzip')</code>.</p>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <strong>ZipLab</strong> — Đề tài 30 (Toán rời rạc, VNU-VJU) · Chạy 100% phía trình duyệt không gửi dữ liệu lên máy chủ · Tương thích nhị phân với CLI Python <code>ziplab</code>.
+  </footer>
+
+  <script src="js/ziplab-core.js"></script>
+  <script src="js/tree-viz.js"></script>
+  <script src="js/lz77-viz.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

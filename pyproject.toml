@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ziplab"
+version = "1.0.0"
+description = "ZipLab — Lossless file compression tool & library (Static/Canonical Huffman, Adaptive FGK, LZ77+Huffman, Arithmetic Coding, RFC 1952 gzip)"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [
+    { name = "ZipLab Team — VNU-VJU Discrete Mathematics" }
+]
+
+[project.scripts]
+ziplab = "ziplab.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
