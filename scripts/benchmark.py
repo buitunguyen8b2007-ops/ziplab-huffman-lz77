@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -92,7 +93,8 @@ def _get_tool_version(tool: str) -> Optional[str]:
     try:
         out = subprocess.run([tool, "--version"], capture_output=True, text=True, timeout=5)
         first = (out.stdout or out.stderr).splitlines()[0].strip()
-        return first
+        version = re.search(r"\d+(?:\.\d+)+", first)
+        return f"{tool} {version.group()}" if version else first
     except Exception:
         return tool
 

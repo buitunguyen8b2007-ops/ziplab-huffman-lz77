@@ -325,7 +325,7 @@ def build_huffman_tree_canonical(freqs):
 
       const toolsList = Object.entries(state.benchData.environment.tools)
         .filter(([, v]) => Boolean(v))
-        .map(([k, v]) => `${k} (${v})`)
+        .map(([, v]) => v)
         .join(", ");
       document.getElementById("benchMetaText").textContent =
         `Đo thực tế bằng Python ${state.benchData.environment.python} đối chiếu cùng ${toolsList}. Mọi tệp giải nén đã được xác nhận khớp SHA-256 tuyệt đối.`;

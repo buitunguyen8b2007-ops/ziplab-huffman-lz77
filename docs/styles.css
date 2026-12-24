@@ -239,7 +239,9 @@ code {
   box-shadow: var(--shadow-sm);
 }
 
-.surface + .surface {
+.surface + .surface,
+.grid-2 + .surface,
+.grid-equal + .surface {
   margin-top: 18px;
 }
 
@@ -865,6 +867,11 @@ table.data-table tbody tr:hover {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 14px;
+}
+/* Let long file names shrink instead of widening the page on phones */
+.chart-toolbar > * {
+  min-width: 0;
+  max-width: 100%;
 }
 select.ui-select {
   font-family: inherit;
