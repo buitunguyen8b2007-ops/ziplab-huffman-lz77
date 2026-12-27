@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .bitstream import BitReader, BitWriter
 from .huffman_static import (
@@ -40,6 +40,20 @@ _EOB_SYMBOL = 256
 
 # The distance alphabet (symbols 0..29) cannot express anything beyond 32 KiB
 MAX_WINDOW_SIZE = 32768
+
+
+def length_range(symbol: int) -> Tuple[int, int]:
+    """Match lengths covered by a length symbol (257..285)."""
+    if symbol == 285:
+        return 258, 258
+    base = _LEN_BASE[symbol - 257]
+    return base, min(base + (1 << _LEN_EXTRA[symbol - 257]) - 1, 257)
+
+
+def distance_range(symbol: int) -> Tuple[int, int]:
+    """Distances covered by a distance symbol (0..29)."""
+    base = _DIST_BASE[symbol]
+    return base, base + (1 << _DIST_EXTRA[symbol]) - 1
 
 
 def _encode_length(length: int) -> Tuple[int, int, int]:
@@ -147,8 +161,16 @@ def encode_lz77_huffman(
     return payload, tokens, ll_lengths, avg_ll
 
 
-def decode_lz77_huffman(payload: bytes, original_size: int) -> bytes:
-    """Decompress a Mode 3 (LZ77 + Canonical Huffman) payload."""
+def decode_lz77_huffman(
+    payload: bytes,
+    original_size: int,
+    litlen_freq: Optional[Dict[int, int]] = None,
+    dist_freq: Optional[Dict[int, int]] = None,
+) -> bytes:
+    """Decompress a Mode 3 (LZ77 + Canonical Huffman) payload.
+
+    The optional dictionaries receive how often each symbol of either code occurs.
+    """
     if original_size == 0:
         return b""
     ll_lengths, off1 = deserialize_code_lengths(payload, 0)
@@ -160,6 +182,8 @@ def decode_lz77_huffman(payload: bytes, original_size: int) -> bytes:
     out = bytearray()
     while True:
         sym = ll_dec.decode_symbol(reader)
+        if litlen_freq is not None:
+            litlen_freq[sym] = litlen_freq.get(sym, 0) + 1
         if sym == _EOB_SYMBOL:
             break
         if sym < 256:
@@ -175,6 +199,8 @@ def decode_lz77_huffman(payload: bytes, original_size: int) -> bytes:
             if lextra > 0:
                 length += reader.read_bits(lextra)
             dsym = d_dec.decode_symbol(reader)
+            if dist_freq is not None:
+                dist_freq[dsym] = dist_freq.get(dsym, 0) + 1
             if not (0 <= dsym < len(_DIST_BASE)):
                 raise ValueError(f"Invalid distance symbol: {dsym}")
             dist = _DIST_BASE[dsym]

@@ -586,6 +586,7 @@ table.data-table tbody tr:hover {
   background: #f9f8f4;
 }
 .table-scroll {
+  position: relative; /* keeps KaTeX's absolutely positioned MathML inside the scroll area */
   overflow-x: auto;
 }
 
@@ -743,6 +744,7 @@ table.data-table tbody tr:hover {
   transform: translateX(-50%);
 }
 .bound-caption {
+  gap: 10px;
   display: flex;
   justify-content: space-between;
   font-family: var(--font-mono);

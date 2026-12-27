@@ -36,12 +36,16 @@ def lz77_compress(
     min_match: int = 3,
     max_match: int = 258,
     max_chain: int = 64,
+    stats: Optional[Dict[str, int]] = None,
 ) -> List[LZ77Token]:
     """Compress `data` into a stream of LZ77 literal and (distance, length) tokens.
 
     Uses a 3-byte hash table with bounded collision chains:
-        Expected time: O(n * avg_chain), bounded worst-case O(n * max_chain * max_match).
-        Space: O(window_size + hash_buckets).
+        Worst-case time: O(n * min(window_size, max_chain) * max_match).
+        Space: O(n + hash_buckets), since `prev` keeps one link per input position.
+
+    If `stats` is given, it receives `searches` (positions where a match was looked for)
+    and `probes` (candidates examined), whose quotient is the average chain length.
     """
     n = len(data)
     if n == 0:
@@ -51,6 +55,7 @@ def lz77_compress(
     head: Dict[int, int] = {}
     prev = [-1] * n
     pos = 0
+    searches = probes = 0
 
     while pos < n:
         best_len = 0
@@ -79,6 +84,8 @@ def lz77_compress(
                                 break
                 cand = prev[cand]
                 chain += 1
+            searches += 1
+            probes += chain
 
             # Insert current position into hash chain
             prev[pos] = head.get(h, -1)
@@ -97,6 +104,8 @@ def lz77_compress(
             tokens.append(LZ77Token(literal=data[pos]))
             pos += 1
 
+    if stats is not None:
+        stats.update(searches=searches, probes=probes)
     return tokens
 
 

@@ -12,8 +12,18 @@ authors = [
     { name = "ZipLab Team — VNU-VJU Discrete Mathematics" }
 ]
 
+[project.optional-dependencies]
+desktop = ["PySide6-Essentials>=6.5"]
+dev = ["pytest>=7"]
+
 [project.scripts]
 ziplab = "ziplab.cli:main"
+
+[project.gui-scripts]
+ziplab-desktop = "ziplab_desktop.__main__:main"
+
+[tool.setuptools]
+packages = ["ziplab", "ziplab_desktop"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -294,6 +294,7 @@
             <button type="button" class="mode-btn bench-metric active" data-metric="bits_per_byte">Bit / byte</button>
             <button type="button" class="mode-btn bench-metric" data-metric="ratio">Tỷ lệ nén (×)</button>
             <button type="button" class="mode-btn bench-metric" data-metric="compress_ms">Thời gian nén</button>
+            <button type="button" class="mode-btn bench-metric" data-metric="speed_mb_s">Tốc độ nén</button>
           </div>
         </div>
         <div id="benchFileSummary" class="status-banner info" style="margin-top:0; margin-bottom:14px;"></div>
@@ -314,12 +315,13 @@
 
         <div class="surface">
           <div class="surface-title">
-            <span>Ảnh hưởng kích thước cửa sổ LZ77 — T4 (<code>source_code.py</code>)</span>
+            <span>Ảnh hưởng kích thước cửa sổ LZ77 — T4 (<code>alice29.txt</code>)</span>
           </div>
           <div id="windowChartContainer"></div>
           <div class="legend-inline" style="margin-top:8px;">
             <span><span class="legend-dot" style="background:#0E7C6B;"></span>Tỷ lệ nén (trục trái)</span>
-            <span><span class="legend-dot" style="background:#B45309;"></span>Thời gian nén ms (trục phải, nét đứt)</span>
+            <span><span class="legend-dot" style="background:#B45309;"></span>Số ứng viên xét mỗi lần tìm, C = 64 (trục phải)</span>
+            <span><span class="legend-dot" style="background:#94A3B8;"></span>Như trên, không giới hạn C (trục phải)</span>
           </div>
         </div>
       </div>
@@ -340,6 +342,8 @@
                 <th class="num">L (b/sym)</th>
                 <th class="num">Nén (ms)</th>
                 <th class="num">Giải nén (ms)</th>
+                <th class="num">Tốc độ nén (MB/s)</th>
+                <th class="num">Tốc độ giải nén (MB/s)</th>
                 <th>Kiểm chứng</th>
               </tr>
             </thead>
@@ -399,7 +403,9 @@
         <summary><span>T4. LZ77 Bảng băm &amp; Tính chất anh em trong Huffman thích nghi (FGK)</span><span class="badge badge-warn">Độ phức tạp &amp; Bất biến</span></summary>
         <div class="proof-body">
           <h4>Phân tích độ phức tạp LZ77 theo cửa sổ trượt $W$</h4>
-          <p>Sử dụng bảng băm 3 byte gồm $2^{15}$ bucket liên kết ngược qua mảng <code>prev</code>, giới hạn chuỗi va chạm tối đa $C = 64$ và chiều dài khớp tối đa $M = 258$. Thời gian trung bình $O(n \cdot \bar{c})$ (gần tuyến tính), thời gian xấu nhất bị chặn bởi $O(n \cdot C \cdot M)$ thay vì $O(n \cdot W \cdot M)$ như tìm vét cạn. Tăng $W$ mở rộng vùng tìm khớp giúp tăng tỷ lệ nén, đồng thời tăng bộ nhớ $O(W)$ và độ sâu chuỗi va chạm thực tế.</p>
+          <p>Sử dụng bảng băm 3 byte gồm $2^{15}$ bucket liên kết ngược qua mảng <code>prev</code>, giới hạn chuỗi va chạm tối đa $C = 64$ và chiều dài khớp tối đa $M = 258$. Mỗi lần tìm chỉ xét các ứng viên còn trong cửa sổ và không quá $C$, tức nhiều nhất $\min(W, C)$ ứng viên, mỗi ứng viên so sánh tối đa $M$ byte:</p>
+          <div class="math-block">$$T(n, W) = O\bigl(n \cdot \min(W, C) \cdot M\bigr)$$</div>
+          <p>Nếu bỏ giới hạn $C$ thì cận là $O(n \cdot W \cdot M)$, tăng tuyến tính theo $W$. Đo trên <code>alice29.txt</code>, số ứng viên trung bình mỗi lần tìm khi không giới hạn tăng gần đúng tỷ lệ với $W$ (0,36 → 40,7 khi $W$ từ 256 lên 32K), còn với $C = 64$ chỉ lên tới 22,6. Bộ nhớ của cài đặt là $O(n)$ cho mảng <code>prev</code>.</p>
           <h4>Bảo toàn Tính chất anh em (Sibling Property) — FGK</h4>
           <p>Mọi nút (trừ gốc) có anh em và khi liệt kê theo <code>order</code> tăng dần từ dưới lên trên, trái sang phải thì trọng số <strong>không giảm</strong> và mọi cặp liên tiếp $(v_{2j-1}, v_{2j})$ có cùng cha:</p>
           <p><strong>1. Ký tự mới:</strong> Tách nút <code>NYT</code> (trọng số 0, đứng đầu dãy) thành hai con <code>new_nyt</code> (0) và <code>leaf(a)</code> (0). Hai con vẫn đứng cạnh nhau ở đầu dãy trọng số 0 nên bất biến được giữ nguyên.</p>

@@ -8,11 +8,11 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from .format import compress_path, decompress_path, inspect_zlab
+from .analysis import analyze_blob
+from .compare import compare
+from .format import compress_path, decompress_path, inspect_zlab, pack_directory
 from .gzip_codec import compress_gzip, decompress_gzip
-from .huffman_static import assign_code_lengths, build_canonical_codes, build_huffman_tree
 from .lz77_huffman import MAX_WINDOW_SIZE
-from .metrics import compute_average_length, compute_entropy, compute_frequencies, compute_kraft_sum
 
 
 def _cmd_compress(args: argparse.Namespace) -> None:
@@ -48,25 +48,45 @@ def _cmd_inspect(args: argparse.Namespace) -> None:
 
 
 def _cmd_tree(args: argparse.Namespace) -> None:
-    data = Path(args.input).read_bytes()
-    freqs = compute_frequencies(data)
-    root = build_huffman_tree(freqs)
-    lengths = assign_code_lengths(root)
-    codes = build_canonical_codes(lengths)
-    h = compute_entropy(freqs)
-    avg_l = compute_average_length(freqs, lengths)
-    kraft = compute_kraft_sum(lengths)
+    info = analyze_blob(Path(args.input).read_bytes())
+    print(f"Huffman Analysis for {args.input}")
+    if info.header is not None:
+        print(f"  Compressed file: {info.header['mode_name']}, {info.header['total_size']:,} bytes, CRC-32 OK")
+    print(f"  Original data  : {len(info.data):,} bytes, |Σ|={info.symbol_count}, H = {info.entropy_bits:.6f} bits/byte")
+    if not info.tables:
+        print("  No prefix code to display (empty data or arithmetic coding)")
+    for table in info.tables:
+        # The upper bound L < H+1 only holds for |Σ| >= 2 (a lone symbol has H = 0 but L = 1)
+        bound = "n/a (|Σ| < 2)" if table.shannon_bound_ok is None else str(table.shannon_bound_ok)
+        print(f"\n{table.title} ({len(table.rows)} symbols)")
+        print(
+            f"  H = {table.entropy_bits:.6f} bits/symbol | L = {table.avg_code_length:.6f} bits/symbol"
+            f" | H <= L < H+1: {bound}"
+        )
+        print(f"  Kraft sum = {table.kraft_sum:.6f} <= 1.0")
+        print(f"{'Symbol':>14} {'Freq':>8} {'Prob':>9} {'Len':>4}  Code")
+        for row in table.rows[: args.limit]:
+            print(f"{row.label:>14} {row.freq:8d} {row.prob:9.5f} {row.length:4d}  {row.code}")
+        if len(table.rows) > args.limit:
+            print(f"  ... {len(table.rows) - args.limit} more (use --limit)")
 
-    print(f"Huffman Analysis for {args.input} ({len(data):,} bytes, |Σ|={len(freqs)})")
-    # The upper bound L < H+1 only holds for |Σ| >= 2 (a lone symbol has H = 0 but L = 1)
-    bound = str(h - 1e-9 <= avg_l < h + 1) if len(freqs) >= 2 else "n/a (|Σ| < 2)"
-    print(f"  H = {h:.6f} bits/symbol | L = {avg_l:.6f} bits/symbol | H <= L < H+1: {bound}")
-    print(f"  Kraft sum = {kraft:.6f} <= 1.0")
-    print(f"{'Byte':>6} {'Char':>6} {'Freq':>8} {'Prob':>9} {'Len':>5}  Canonical Code")
-    for sym, length in sorted(lengths.items(), key=lambda kv: (kv[1], kv[0]))[: args.limit]:
-        ch = chr(sym) if 32 <= sym <= 126 else "."
-        val, _ = codes[sym]
-        print(f"{sym:#04x}   {ch!r:>6} {freqs[sym]:8d} {freqs[sym]/len(data):9.5f} {length:5d}  {format(val, f'0{length}b')}")
+
+def _cmd_compare(args: argparse.Namespace) -> None:
+    src = Path(args.input)
+    data = pack_directory(src)[0] if src.is_dir() else src.read_bytes()
+    print(f"{args.input}: {len(data):,} bytes")
+    print(f"{'Algorithm':<28} {'Size':>12} {'Ratio':>8} {'Comp MB/s':>10} {'Decomp MB/s':>12}")
+
+    def show(r: dict) -> None:
+        print(
+            f"{r['display']:<28} {r['compressed_size']:>12,} {r['ratio']:>7.3f}x"
+            f" {r['speed_mb_s']:>10.3f} {r['decompress_speed_mb_s']:>12.3f}",
+            flush=True,
+        )
+
+    _, missing = compare(data, on_result=show)
+    if missing:
+        print(f"Not installed on this machine, skipped: {', '.join(missing)}")
 
 
 def _cmd_gzip(args: argparse.Namespace) -> None:
@@ -101,10 +121,14 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_i.add_argument("input")
     p_i.set_defaults(func=_cmd_inspect)
 
-    p_t = sub.add_parser("tree", help="Display canonical Huffman table, Entropy H, L and Kraft sum")
+    p_t = sub.add_parser("tree", help="Show the codes, entropy H, average length L and Kraft sum of a raw or .zlab file")
     p_t.add_argument("input")
     p_t.add_argument("--limit", type=int, default=32)
     p_t.set_defaults(func=_cmd_tree)
+
+    p_b = sub.add_parser("compare", help="Compare all modes with gzip, zstd and xz on a file or directory")
+    p_b.add_argument("input")
+    p_b.set_defaults(func=_cmd_compare)
 
     p_g = sub.add_parser("gzip", help="Read/write RFC 1952 standard .gz files")
     p_g.add_argument("input")
@@ -112,6 +136,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_g.add_argument("-d", "--decompress", action="store_true")
     p_g.add_argument("-l", "--level", type=int, default=6)
     p_g.set_defaults(func=_cmd_gzip)
+
+    # Windows consoles may default to a legacy code page that cannot print Σ or Vietnamese
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
     args = parser.parse_args(argv)
     try:

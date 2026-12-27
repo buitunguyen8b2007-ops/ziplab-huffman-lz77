@@ -469,14 +469,12 @@
       return bits;
     }
 
-    findHighestSameWeight(weight) {
-      let best = null;
-      for (const n of this.byOrder.values()) {
-        if (n.weight === weight && (best === null || n.order > best.order)) {
-          best = n;
-        }
-      }
-      return best;
+    // Weights never decrease with `order`, so equal weights are contiguous: climb to the
+    // end of the block that contains `node`.
+    blockLeader(node) {
+      let order = node.order;
+      while (order < MAX_FGK_ORDER && this.byOrder.get(order + 1).weight === node.weight) order++;
+      return this.byOrder.get(order);
     }
 
     swap(a, b) {
@@ -519,8 +517,8 @@
         node = newLeaf;
       }
       while (node !== null) {
-        const highest = this.findHighestSameWeight(node.weight);
-        if (highest && highest !== node && highest !== node.parent && highest !== this.root) {
+        const highest = this.blockLeader(node);
+        if (highest !== node && highest !== node.parent && highest !== this.root) {
           this.swap(node, highest);
         }
         node.weight++;

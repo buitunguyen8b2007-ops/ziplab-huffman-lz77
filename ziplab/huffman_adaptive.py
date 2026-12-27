@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Tuple
 from .bitstream import BitReader, BitWriter
 
 _MAX_NODES = 515  # 2 * 256 + 1 = 513 (plus slack for NYT)
+NYT_SYMBOL = -1  # marks the "not yet transmitted" leaf
 
 
 class _FGKNode:
@@ -49,13 +50,33 @@ class _AdaptiveHuffmanTree:
         bits.reverse()
         return bits
 
-    def _find_highest_order_same_weight(self, weight: int) -> Optional[_FGKNode]:
-        best: Optional[_FGKNode] = None
-        for node in self.nodes_by_order.values():
-            if node.weight == weight:
-                if best is None or node.order > best.order:
-                    best = node
-        return best
+    def _block_leader(self, node: _FGKNode) -> _FGKNode:
+        """Highest-order node with the same weight as `node`.
+
+        Weights never decrease with `order` (sibling property), so equal weights are
+        contiguous and it is enough to climb from `node` to the end of its block.
+        """
+        weight = node.weight
+        order = node.order
+        nodes = self.nodes_by_order
+        while order < _MAX_NODES and nodes[order + 1].weight == weight:
+            order += 1
+        return nodes[order]
+
+    def codes(self) -> Dict[int, Tuple[int, int]]:
+        """Current code of every leaf as symbol -> (value, length), including NYT."""
+        table: Dict[int, Tuple[int, int]] = {}
+        stack = [(self.root, 0, 0)]
+        while stack:
+            node, value, depth = stack.pop()
+            if node.is_leaf:
+                assert node.symbol is not None
+                table[node.symbol] = (value, depth)
+            else:
+                assert node.left is not None and node.right is not None
+                stack.append((node.left, value << 1, depth + 1))
+                stack.append((node.right, (value << 1) | 1, depth + 1))
+        return table
 
     def _swap(self, a: _FGKNode, b: _FGKNode) -> None:
         if a is b or a.parent is None or b.parent is None:
@@ -102,32 +123,16 @@ class _AdaptiveHuffmanTree:
             self.leaves[symbol] = new_leaf
             self.nyt = new_nyt
 
-            # Increment new leaf first, then old_nyt up to root
             node = new_leaf
-            while node is not None:
-                highest = self._find_highest_order_same_weight(node.weight)
-                if (
-                    highest is not None
-                    and highest is not node
-                    and highest is not node.parent
-                    and highest is not self.root
-                ):
-                    self._swap(node, highest)
-                node.weight += 1
-                node = node.parent
-        else:
-            # Standard FGK increment loop
-            while node is not None:
-                highest = self._find_highest_order_same_weight(node.weight)
-                if (
-                    highest is not None
-                    and highest is not node
-                    and highest is not node.parent
-                    and highest is not self.root
-                ):
-                    self._swap(node, highest)
-                node.weight += 1
-                node = node.parent
+
+        # Increment weights from the leaf up to the root, moving each node to the end of
+        # its block first. A block led by the node's own parent needs no swap (T4, case 2b).
+        while node is not None:
+            leader = self._block_leader(node)
+            if leader is not node and leader is not node.parent and leader is not self.root:
+                self._swap(node, leader)
+            node.weight += 1
+            node = node.parent
 
     def verify_sibling_property(self) -> Tuple[bool, str]:
         """Explicitly verify the FGK Sibling Property (T4).
@@ -256,6 +261,14 @@ class AdaptiveHuffmanDecoder:
                 if not ok:
                     raise AssertionError(f"Sibling property violated during decode: {msg}")
         return bytes(out)
+
+
+def build_adaptive_tree(data: bytes) -> _AdaptiveHuffmanTree:
+    """Return the FGK tree as it stands after processing all of `data`."""
+    tree = _AdaptiveHuffmanTree()
+    for b in data:
+        tree.update(b)
+    return tree
 
 
 def encode_adaptive_huffman(data: bytes, check_invariant: bool = False) -> Tuple[bytes, float]:

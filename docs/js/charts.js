@@ -26,7 +26,7 @@
     const innerW = W - pad.left - pad.right;
     const innerH = H - pad.top - pad.bottom;
 
-    const getValue = (r) => (metric === "ratio" ? r.ratio : metric === "compress_ms" ? r.compress_ms : r.bits_per_byte);
+    const getValue = (r) => (metric === "ratio" ? r.ratio : metric === "compress_ms" ? r.compress_ms : metric === "speed_mb_s" ? r.speed_mb_s : r.bits_per_byte);
     const maxVal = Math.max(
       metric === "bits_per_byte" ? Math.max(fileEntry.entropy_bits, 8) : 0.1,
       ...results.map(getValue)
@@ -63,6 +63,8 @@
             ? `${r.ratio.toFixed(2)}x`
             : metric === "compress_ms"
             ? `${r.compress_ms.toFixed(2)} ms`
+            : metric === "speed_mb_s"
+            ? `${r.speed_mb_s.toFixed(2)} MB/s`
             : `${r.bits_per_byte.toFixed(2)} b/B`;
         return `
           <g class="chart-bar-group">
@@ -79,6 +81,8 @@
         ? "Tỷ lệ nén (gốc / nén — càng cao càng tốt)"
         : metric === "compress_ms"
         ? "Thời gian nén (ms — càng thấp càng nhanh)"
+        : metric === "speed_mb_s"
+        ? "Tốc độ nén (MB/s — càng cao càng nhanh)"
         : "Số bit trung bình trên mỗi byte gốc (gồm header — càng thấp càng tốt)";
 
     container.innerHTML = `
@@ -192,48 +196,50 @@
   function renderWindowScalingChart(container, scaling) {
     const pts = scaling.points;
     const W = 720;
-    const H = 250;
-    const pad = { top: 26, right: 60, bottom: 44, left: 60 };
+    const H = 270;
+    const pad = { top: 34, right: 60, bottom: 44, left: 60 };
     const innerW = W - pad.left - pad.right;
     const innerH = H - pad.top - pad.bottom;
 
     const minR = Math.min(...pts.map((p) => p.ratio)) * 0.94;
     const maxR = Math.max(...pts.map((p) => p.ratio)) * 1.04;
-    const maxT = Math.max(...pts.map((p) => p.compress_ms)) * 1.15;
+    const maxC = Math.max(...pts.map((p) => p.avg_probes_unlimited)) * 1.08;
 
-    const xOf = (i) => pad.left + (pts.length > 1 ? (i / (pts.length - 1)) * innerW : innerW / 2);
-    const yRatio = (r) => pad.top + innerH - ((r - minR) / Math.max(0.01, maxR - minR)) * innerH;
-    const yTime = (t) => pad.top + innerH - (t / Math.max(1, maxT)) * innerH;
+    // log2 scale on W, so a curve proportional to W is visibly exponential here
+    const logs = pts.map((p) => Math.log2(p.window_size));
+    const xOf = (i) => pad.left + ((logs[i] - logs[0]) / (logs[logs.length - 1] - logs[0])) * innerW;
+    const yRatio = (r) => pad.top + innerH - ((r - minR) / (maxR - minR)) * innerH;
+    const yProbe = (c) => pad.top + innerH - (c / maxC) * innerH;
 
-    const ratioPath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xOf(i)},${yRatio(p.ratio)}`).join(" ");
-    const timePath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xOf(i)},${yTime(p.compress_ms)}`).join(" ");
-
+    const line = (y, key) => pts.map((p, i) => `${i === 0 ? "M" : "L"}${xOf(i)},${y(p[key])}`).join(" ");
+    const dot = (p, i, y, color, tip) => `<circle cx="${xOf(i)}" cy="${y}" r="4.5" fill="${color}"><title>W = ${p.window_size}: ${tip}</title></circle>`;
+    const dots = pts
+      .map(
+        (p, i) =>
+          dot(p, i, yRatio(p.ratio), "#0E7C6B", `${p.ratio.toFixed(3)}x, nén ${p.compress_ms.toFixed(0)} ms`) +
+          dot(p, i, yProbe(p.avg_probes_unlimited), "#94A3B8", `${p.avg_probes_unlimited} ứng viên/lần tìm (không giới hạn)`) +
+          dot(p, i, yProbe(p.avg_probes), "#B45309", `${p.avg_probes} ứng viên/lần tìm (C = ${scaling.max_chain})`)
+      )
+      .join("");
     const xLabels = pts
       .map((p, i) => `<text x="${xOf(i)}" y="${pad.top + innerH + 18}" text-anchor="middle" class="chart-axis">${p.window_size >= 1024 ? p.window_size / 1024 + "K" : p.window_size}</text>`)
       .join("");
-
-    const dots = pts
-      .map(
-        (p, i) => `
-        <circle cx="${xOf(i)}" cy="${yRatio(p.ratio)}" r="4.5" fill="#0E7C6B"><title>W=${p.window_size}: ${p.ratio.toFixed(3)}x (${p.compressed_size.toLocaleString("vi-VN")} B)</title></circle>
-        <circle cx="${xOf(i)}" cy="${yTime(p.compress_ms)}" r="4.5" fill="#B45309"><title>W=${p.window_size}: ${p.compress_ms.toFixed(2)} ms</title></circle>
-      `
-      )
-      .join("");
+    const right = pad.left + innerW + 8;
 
     container.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" class="chart-svg">
+      <svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Ảnh hưởng của kích thước cửa sổ tới tỷ lệ nén và số ứng viên phải xét">
         <line x1="${pad.left}" y1="${pad.top + innerH}" x2="${pad.left + innerW}" y2="${pad.top + innerH}" class="chart-grid" />
         <line x1="${pad.left}" y1="${pad.top}" x2="${pad.left + innerW}" y2="${pad.top}" class="chart-grid" />
-        <path d="${ratioPath}" fill="none" stroke="#0E7C6B" stroke-width="2.5" />
-        <path d="${timePath}" fill="none" stroke="#B45309" stroke-width="2.5" stroke-dasharray="5 4" />
+        <path d="${line(yRatio, "ratio")}" fill="none" stroke="#0E7C6B" stroke-width="2.5" />
+        <path d="${line(yProbe, "avg_probes_unlimited")}" fill="none" stroke="#94A3B8" stroke-width="2.5" stroke-dasharray="3 4" />
+        <path d="${line(yProbe, "avg_probes")}" fill="none" stroke="#B45309" stroke-width="2.5" stroke-dasharray="6 4" />
         ${dots}
         ${xLabels}
-        <text x="${pad.left - 8}" y="${pad.top + 8}" text-anchor="end" class="chart-axis" fill="#0E7C6B">${maxR.toFixed(2)}x</text>
-        <text x="${pad.left - 8}" y="${pad.top + innerH}" text-anchor="end" class="chart-axis" fill="#0E7C6B">${minR.toFixed(2)}x</text>
-        <text x="${pad.left + innerW + 8}" y="${pad.top + 8}" text-anchor="start" class="chart-axis" fill="#B45309">${maxT.toFixed(0)}ms</text>
-        <text x="${pad.left + innerW + 8}" y="${pad.top + innerH}" text-anchor="start" class="chart-axis" fill="#B45309">0ms</text>
-        <text x="${pad.left + innerW / 2}" y="${H - 8}" text-anchor="middle" class="chart-axis-title">Kích thước cửa sổ trượt W (byte) — ${esc(scaling.filename)} (${scaling.original_size.toLocaleString("vi-VN")} B)</text>
+        <text x="${pad.left - 8}" y="${pad.top + 4}" text-anchor="end" class="chart-axis">${maxR.toFixed(2)}x</text>
+        <text x="${pad.left - 8}" y="${pad.top + innerH}" text-anchor="end" class="chart-axis">${minR.toFixed(2)}x</text>
+        <text x="${right}" y="${pad.top + 4}" class="chart-axis">${maxC.toFixed(0)}</text>
+        <text x="${right}" y="${pad.top + innerH}" class="chart-axis">0</text>
+        <text x="${pad.left + innerW / 2}" y="${H - 8}" text-anchor="middle" class="chart-axis-title">Kích thước cửa sổ W (byte, thang log₂) — ${esc(scaling.filename)} (${scaling.original_size.toLocaleString("vi-VN")} B)</text>
       </svg>
     `;
   }
