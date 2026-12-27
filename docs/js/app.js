@@ -6,7 +6,6 @@
   "use strict";
 
   const encoder = new TextEncoder();
-  const decoder = new TextDecoder("utf-8", { fatal: false });
 
   const PRESETS = {
     vn: `Nén dữ liệu không mất thông tin là ứng dụng trực tiếp của lý thuyết cây và lý thuyết thông tin.
@@ -149,6 +148,9 @@ def build_huffman_tree_canonical(freqs):
     document.getElementById("kpiSaving").textContent = `Tiết kiệm: ${stats.spaceSavingPct >= 0 ? "+" : ""}${stats.spaceSavingPct.toFixed(1)}% (gồm 24 B header)`;
     document.getElementById("kpiRatio").textContent = `${stats.ratio.toFixed(3)}×`;
     document.getElementById("kpiBpb").textContent = `${stats.bitsPerByte.toFixed(3)} bit/byte`;
+    // In LZ77 mode the code covers tokens, so its L must not be compared with the byte entropy
+    document.getElementById("kpiEntropyLabel").textContent =
+      state.modeId === ZipLab.MODE_LZ77 ? "H của byte gốc / L của token LZ77" : "Entropy H / Độ dài TB L";
     document.getElementById("kpiEntropy").textContent = `${stats.entropyBits.toFixed(3)} / ${stats.avgCodeLength.toFixed(3)}`;
     document.getElementById("kpiKraft").textContent = `Tổng Kraft: ${stats.kraftSum.toFixed(5)} ≤ 1`;
     document.getElementById("crcDisplay").textContent = `CRC-32: ${stats.crc32}`;
@@ -382,6 +384,47 @@ def build_huffman_tree_canonical(freqs):
   }
 
   // --- Handle File / Directory Upload & Drop ---
+  const PREVIEW_BYTES = 6000;
+
+  /** Decode `bytes` as text, or return null when they are binary (Word, images, archives...). */
+  function decodeText(bytes) {
+    if (bytes.subarray(0, 65536).includes(0)) return null;
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  /**
+   * Make a file the current source. The text box is only a view of it: it can be edited
+   * only when it shows the complete text, so the file is never replaced by its preview.
+   */
+  function showFile(bytes, name) {
+    const box = document.getElementById("inputText");
+    state.sourceBytes = bytes;
+    state.sourceName = name;
+    state.isDirectory = false;
+    const text = decodeText(bytes);
+    if (text === null) {
+      const hex = Array.from(bytes.subarray(0, 64), (b) => b.toString(16).padStart(2, "0").toUpperCase());
+      const rows = [];
+      for (let i = 0; i < hex.length; i += 16) rows.push(hex.slice(i, i + 16).join(" "));
+      box.value =
+        `[Tệp nhị phân: ${name} (${fmtBytes(bytes.length)})]\n` +
+        "Tệp Word, ảnh, zip... không phải văn bản thuần nên không hiện thành chữ ở đây.\n" +
+        "ZipLab vẫn nén đúng từng byte của tệp gốc.\n\n" +
+        `${hex.length} byte đầu (hệ 16):\n${rows.join("\n")}`;
+      box.readOnly = true;
+    } else if (bytes.length > PREVIEW_BYTES) {
+      box.value = `${text.slice(0, PREVIEW_BYTES)}\n… [chỉ hiện phần đầu; ZipLab nén toàn bộ tệp]`;
+      box.readOnly = true;
+    } else {
+      box.value = text;
+      box.readOnly = false;
+    }
+  }
+
   async function handleFiles(fileList) {
     if (!fileList || fileList.length === 0) return;
 
@@ -402,10 +445,7 @@ def build_huffman_tree_canonical(freqs):
           } else {
             const outName = file.name.replace(/\.zlab$/i, "") || "restored.bin";
             downloadBlob(data, outName);
-            state.sourceBytes = data;
-            state.sourceName = outName;
-            state.isDirectory = false;
-            document.getElementById("inputText").value = decoder.decode(data.subarray(0, 8000));
+            showFile(data, outName);
             setStatus(
               "ok",
               `Giải nén thành công <strong>${file.name}</strong> → <code>${outName}</code> (${fmtBytes(data.length)}, CRC-32 <code>${meta.actualCrc32}</code> khớp 100%!).`
@@ -418,11 +458,7 @@ def build_huffman_tree_canonical(freqs):
         return;
       }
 
-      state.sourceBytes = buf;
-      state.sourceName = file.name;
-      state.isDirectory = false;
-      const preview = decoder.decode(buf.subarray(0, 6000));
-      document.getElementById("inputText").value = buf.length > 6000 ? preview + "\n… [đã rút gọn hiển thị]" : preview;
+      showFile(buf, file.name);
       runCompressionAndRender();
     } else {
       // Multi-file directory bundle
@@ -432,8 +468,9 @@ def build_huffman_tree_canonical(freqs):
         entries.push({ path: rel, data: new Uint8Array(await f.arrayBuffer()) });
       }
       state.sourceBytes = ZipLab.packDirectory(entries);
-      state.sourceName = `thư_mục_${entries.length}_tệp.bundle`;
+      state.sourceName = `thư_mục_${entries.length}_tệp`;
       state.isDirectory = true;
+      document.getElementById("inputText").readOnly = true;
       document.getElementById("inputText").value =
         `[Archive thư mục gồm ${entries.length} tệp]\n` + entries.map((e) => `• ${e.path} (${fmtBytes(e.data.length)})`).join("\n");
       runCompressionAndRender();
@@ -460,6 +497,7 @@ def build_huffman_tree_canonical(freqs):
         const key = btn.getAttribute("data-preset");
         const txt = PRESETS[key] || "";
         document.getElementById("inputText").value = txt;
+        document.getElementById("inputText").readOnly = false;
         state.sourceBytes = encoder.encode(txt);
         state.sourceName = `${key}.txt`;
         state.isDirectory = false;
@@ -468,27 +506,31 @@ def build_huffman_tree_canonical(freqs):
     });
 
     const textArea = document.getElementById("inputText");
-    let debounceTimer;
+    let debounceTimer = null;
+    const applyTextEdit = () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+      if (textArea.readOnly) return; // a file was opened in the meantime
+      state.sourceBytes = encoder.encode(textArea.value);
+      state.sourceName = "van_ban.txt";
+      state.isDirectory = false;
+      runCompressionAndRender();
+    };
     textArea.addEventListener("input", () => {
       clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
-        state.sourceBytes = encoder.encode(textArea.value);
-        state.sourceName = "van_ban.txt";
-        state.isDirectory = false;
-        runCompressionAndRender();
-      }, 220);
+      debounceTimer = setTimeout(applyTextEdit, 220);
     });
 
     document.getElementById("btnCompress").addEventListener("click", () => {
-      state.sourceBytes = encoder.encode(textArea.value);
-      state.isDirectory = false;
-      runCompressionAndRender();
+      // The source already follows the text box; only apply an edit still being debounced
+      if (debounceTimer) applyTextEdit();
+      else runCompressionAndRender();
     });
 
     document.getElementById("btnDownloadZlab").addEventListener("click", () => {
       if (!state.lastContainer) return;
-      const base = state.sourceName.replace(/\.[^.]+$/, "") || "ziplab";
-      downloadBlob(state.lastContainer, `${base}.zlab`);
+      // Keep the original extension, so that extracting gives back e.g. "bao-cao.docx"
+      downloadBlob(state.lastContainer, `${state.sourceName || "ziplab"}.zlab`);
     });
 
     document.getElementById("btnDownloadGzip").addEventListener("click", async () => {
@@ -500,7 +542,7 @@ def build_huffman_tree_canonical(freqs):
       try {
         const stream = new Blob([state.sourceBytes]).stream().pipeThrough(new CompressionStream("gzip"));
         const gzBuf = new Uint8Array(await new Response(stream).arrayBuffer());
-        const base = state.sourceName.replace(/\.[^.]+$/, "") || "ziplab";
+        const base = state.sourceName || "ziplab";
         downloadBlob(gzBuf, `${base}.gz`);
         setStatus("ok", `Đã xuất tệp chuẩn gzip RFC 1952: <code>${base}.gz</code> (${fmtBytes(gzBuf.length)}).`);
       } catch (err) {
@@ -536,8 +578,12 @@ def build_huffman_tree_canonical(freqs):
       })
     );
     dz.addEventListener("drop", (e) => handleFiles(e.dataTransfer.files));
-    document.getElementById("fileInput").addEventListener("change", (e) => handleFiles(e.target.files));
-    document.getElementById("dirInput").addEventListener("change", (e) => handleFiles(e.target.files));
+    const openPicked = async (e) => {
+      await handleFiles(e.target.files);
+      e.target.value = ""; // allow picking the same file again
+    };
+    document.getElementById("fileInput").addEventListener("change", openPicked);
+    document.getElementById("dirInput").addEventListener("change", openPicked);
 
     // LZ77 sliders
     document.getElementById("lzWindowSlider").addEventListener("input", renderLZ77Tab);
