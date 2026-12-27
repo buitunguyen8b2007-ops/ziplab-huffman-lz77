@@ -1,5 +1,5 @@
 # === __init__.py ===
-"""ZipLab: Lossless file compression library implementing Huffman, Adaptive Huffman (Vitter), LZ77+Huffman, and Arithmetic Coding."""
+"""ZipLab: Lossless file compression library implementing Huffman, Adaptive Huffman (FGK), LZ77+Huffman, and Arithmetic Coding."""
 
 from .crc32 import crc32
 from .metrics import (
@@ -94,6 +94,208 @@ from .cli import main
 
 if __name__ == "__main__":
     main()
+
+
+# === analysis.py ===
+"""Inspect the prefix codes of a file, whether it is raw or already compressed (F3).
+
+`analyze_blob` accepts any bytes. A `.zlab` container is decoded first, so the trees,
+entropy H and average length L describe the codes that the container really uses,
+instead of treating the compressed bytes as ordinary data.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Mapping, Optional, Tuple
+
+from .format import (
+    HEADER_SIZE,
+    MAGIC,
+    MODE_ADAPTIVE_HUFFMAN,
+    MODE_ARITHMETIC,
+    MODE_LZ77_HUFFMAN,
+    MODE_STATIC_HUFFMAN,
+    decompress_bytes,
+)
+from .huffman_adaptive import NYT_SYMBOL, build_adaptive_tree
+from .huffman_static import (
+    HuffmanNode,
+    assign_code_lengths,
+    build_canonical_codes,
+    build_huffman_tree,
+    deserialize_code_lengths,
+)
+from .lz77_huffman import decode_lz77_huffman, distance_range, length_range
+from .metrics import compute_average_length, compute_entropy, compute_frequencies, compute_kraft_sum
+
+
+@dataclass
+class CodeRow:
+    symbol: int
+    label: str
+    freq: int
+    prob: float
+    code: str
+
+    @property
+    def length(self) -> int:
+        return len(self.code)
+
+
+@dataclass
+class CodeTable:
+    """One prefix code: its tree, its table, and the quantities bounded in T2."""
+
+    title: str
+    root: Optional[HuffmanNode]
+    rows: List[CodeRow]
+    entropy_bits: float
+    avg_code_length: float
+    kraft_sum: float
+    label_of: Callable[[int], str]
+
+    @property
+    def shannon_bound_ok(self) -> Optional[bool]:
+        """H <= L < H+1, or None when the theorem does not apply (fewer than 2 symbols)."""
+        if sum(1 for r in self.rows if r.freq > 0) < 2:
+            return None
+        return self.entropy_bits - 1e-9 <= self.avg_code_length < self.entropy_bits + 1.0
+
+
+@dataclass
+class FileAnalysis:
+    data: bytes  # original (decompressed) content
+    entropy_bits: float
+    symbol_count: int
+    tables: List[CodeTable] = field(default_factory=list)
+    header: Optional[dict] = None  # .zlab metadata, None for a raw file
+
+
+def byte_label(sym: int) -> str:
+    if sym == NYT_SYMBOL:
+        return "NYT"
+    named = {9: "\\t", 10: "\\n", 13: "\\r", 32: "␠"}
+    if sym in named:
+        return named[sym]
+    return chr(sym) if 33 <= sym <= 126 else f"0x{sym:02X}"
+
+
+def litlen_label(sym: int) -> str:
+    if sym < 256:
+        return byte_label(sym)
+    if sym == 256:
+        return "EOB"
+    lo, hi = length_range(sym)
+    return f"dài {lo}" if lo == hi else f"dài {lo}–{hi}"
+
+
+def distance_label(sym: int) -> str:
+    lo, hi = distance_range(sym)
+    return f"lùi {lo}" if lo == hi else f"lùi {lo}–{hi}"
+
+
+def tree_from_codes(codes: Mapping[int, Tuple[int, int]], freqs: Mapping[int, int]) -> Optional[HuffmanNode]:
+    """Rebuild the binary tree of a prefix code, so tree paths match the code table."""
+    if not codes:
+        return None
+    root = HuffmanNode(freq=0)
+    for sym, (value, length) in codes.items():
+        weight = freqs.get(sym, 0)
+        node = root
+        node.freq += weight
+        for shift in range(length - 1, -1, -1):
+            side = "right" if (value >> shift) & 1 else "left"
+            child = getattr(node, side)
+            if child is None:
+                child = HuffmanNode(freq=0)
+                setattr(node, side, child)
+            node = child
+            node.freq += weight
+        node.symbol = sym
+    return root
+
+
+def _make_table(
+    title: str,
+    freqs: Mapping[int, int],
+    codes: Mapping[int, Tuple[int, int]],
+    label_of: Callable[[int], str],
+) -> CodeTable:
+    total = sum(freqs.values())
+    lengths = {sym: length for sym, (_, length) in codes.items()}
+    rows = [
+        CodeRow(
+            symbol=sym,
+            label=label_of(sym),
+            freq=freqs.get(sym, 0),
+            prob=freqs.get(sym, 0) / total if total else 0.0,
+            code=format(value, f"0{length}b") if length else "",
+        )
+        for sym, (value, length) in sorted(codes.items(), key=lambda kv: (kv[1][1], kv[0]))
+    ]
+    return CodeTable(
+        title=title,
+        root=tree_from_codes(codes, freqs),
+        rows=rows,
+        entropy_bits=compute_entropy(freqs),
+        avg_code_length=compute_average_length(freqs, lengths),
+        kraft_sum=compute_kraft_sum(lengths),
+        label_of=label_of,
+    )
+
+
+def analyze_raw(data: bytes) -> FileAnalysis:
+    """Analyze uncompressed bytes using the static canonical Huffman code they would get."""
+    freqs = compute_frequencies(data)
+    result = FileAnalysis(data=data, entropy_bits=compute_entropy(freqs), symbol_count=len(freqs))
+    if freqs:
+        codes = build_canonical_codes(assign_code_lengths(build_huffman_tree(freqs)))
+        result.tables.append(_make_table("Huffman tĩnh (chính tắc)", freqs, codes, byte_label))
+    return result
+
+
+def analyze_zlab(blob: bytes) -> FileAnalysis:
+    """Decode a `.zlab` container (verifying CRC-32) and expose the codes stored in it."""
+    data, meta = decompress_bytes(blob)
+    payload = blob[HEADER_SIZE:]
+    freqs = compute_frequencies(data)
+    result = FileAnalysis(
+        data=data, entropy_bits=compute_entropy(freqs), symbol_count=len(freqs), header=meta
+    )
+    if not data:
+        return result
+
+    mode = meta["mode_id"]
+    if mode == MODE_STATIC_HUFFMAN:
+        lengths, _ = deserialize_code_lengths(payload)
+        result.tables.append(
+            _make_table("Huffman tĩnh (chính tắc)", freqs, build_canonical_codes(lengths), byte_label)
+        )
+    elif mode == MODE_ADAPTIVE_HUFFMAN:
+        codes = build_adaptive_tree(data).codes()
+        result.tables.append(_make_table("Cây FGK sau byte cuối cùng", freqs, codes, byte_label))
+    elif mode == MODE_LZ77_HUFFMAN:
+        litlen_freq: Dict[int, int] = {}
+        dist_freq: Dict[int, int] = {}
+        decode_lz77_huffman(payload, len(data), litlen_freq=litlen_freq, dist_freq=dist_freq)
+        ll_lengths, offset = deserialize_code_lengths(payload)
+        d_lengths, _ = deserialize_code_lengths(payload, offset)
+        result.tables.append(
+            _make_table("Cây ký tự / độ dài", litlen_freq, build_canonical_codes(ll_lengths), litlen_label)
+        )
+        if d_lengths:
+            result.tables.append(
+                _make_table("Cây khoảng cách lùi", dist_freq, build_canonical_codes(d_lengths), distance_label)
+            )
+    else:
+        assert mode == MODE_ARITHMETIC  # no prefix code, hence no tree
+    return result
+
+
+def analyze_blob(blob: bytes) -> FileAnalysis:
+    """Analyze a file's bytes, decoding it first when it is a `.zlab` container."""
+    return analyze_zlab(blob) if blob[:4] == MAGIC else analyze_raw(blob)
 
 
 # === arithmetic.py ===
@@ -458,11 +660,11 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from .format import compress_path, decompress_path, inspect_zlab
+from .analysis import analyze_blob
+from .compare import compare
+from .format import compress_path, decompress_path, inspect_zlab, pack_directory
 from .gzip_codec import compress_gzip, decompress_gzip
-from .huffman_static import assign_code_lengths, build_canonical_codes, build_huffman_tree
 from .lz77_huffman import MAX_WINDOW_SIZE
-from .metrics import compute_average_length, compute_entropy, compute_frequencies, compute_kraft_sum
 
 
 def _cmd_compress(args: argparse.Namespace) -> None:
@@ -498,25 +700,45 @@ def _cmd_inspect(args: argparse.Namespace) -> None:
 
 
 def _cmd_tree(args: argparse.Namespace) -> None:
-    data = Path(args.input).read_bytes()
-    freqs = compute_frequencies(data)
-    root = build_huffman_tree(freqs)
-    lengths = assign_code_lengths(root)
-    codes = build_canonical_codes(lengths)
-    h = compute_entropy(freqs)
-    avg_l = compute_average_length(freqs, lengths)
-    kraft = compute_kraft_sum(lengths)
+    info = analyze_blob(Path(args.input).read_bytes())
+    print(f"Huffman Analysis for {args.input}")
+    if info.header is not None:
+        print(f"  Compressed file: {info.header['mode_name']}, {info.header['total_size']:,} bytes, CRC-32 OK")
+    print(f"  Original data  : {len(info.data):,} bytes, |Σ|={info.symbol_count}, H = {info.entropy_bits:.6f} bits/byte")
+    if not info.tables:
+        print("  No prefix code to display (empty data or arithmetic coding)")
+    for table in info.tables:
+        # The upper bound L < H+1 only holds for |Σ| >= 2 (a lone symbol has H = 0 but L = 1)
+        bound = "n/a (|Σ| < 2)" if table.shannon_bound_ok is None else str(table.shannon_bound_ok)
+        print(f"\n{table.title} ({len(table.rows)} symbols)")
+        print(
+            f"  H = {table.entropy_bits:.6f} bits/symbol | L = {table.avg_code_length:.6f} bits/symbol"
+            f" | H <= L < H+1: {bound}"
+        )
+        print(f"  Kraft sum = {table.kraft_sum:.6f} <= 1.0")
+        print(f"{'Symbol':>14} {'Freq':>8} {'Prob':>9} {'Len':>4}  Code")
+        for row in table.rows[: args.limit]:
+            print(f"{row.label:>14} {row.freq:8d} {row.prob:9.5f} {row.length:4d}  {row.code}")
+        if len(table.rows) > args.limit:
+            print(f"  ... {len(table.rows) - args.limit} more (use --limit)")
 
-    print(f"Huffman Analysis for {args.input} ({len(data):,} bytes, |Σ|={len(freqs)})")
-    # The upper bound L < H+1 only holds for |Σ| >= 2 (a lone symbol has H = 0 but L = 1)
-    bound = str(h - 1e-9 <= avg_l < h + 1) if len(freqs) >= 2 else "n/a (|Σ| < 2)"
-    print(f"  H = {h:.6f} bits/symbol | L = {avg_l:.6f} bits/symbol | H <= L < H+1: {bound}")
-    print(f"  Kraft sum = {kraft:.6f} <= 1.0")
-    print(f"{'Byte':>6} {'Char':>6} {'Freq':>8} {'Prob':>9} {'Len':>5}  Canonical Code")
-    for sym, length in sorted(lengths.items(), key=lambda kv: (kv[1], kv[0]))[: args.limit]:
-        ch = chr(sym) if 32 <= sym <= 126 else "."
-        val, _ = codes[sym]
-        print(f"{sym:#04x}   {ch!r:>6} {freqs[sym]:8d} {freqs[sym]/len(data):9.5f} {length:5d}  {format(val, f'0{length}b')}")
+
+def _cmd_compare(args: argparse.Namespace) -> None:
+    src = Path(args.input)
+    data = pack_directory(src)[0] if src.is_dir() else src.read_bytes()
+    print(f"{args.input}: {len(data):,} bytes")
+    print(f"{'Algorithm':<28} {'Size':>12} {'Ratio':>8} {'Comp MB/s':>10} {'Decomp MB/s':>12}")
+
+    def show(r: dict) -> None:
+        print(
+            f"{r['display']:<28} {r['compressed_size']:>12,} {r['ratio']:>7.3f}x"
+            f" {r['speed_mb_s']:>10.3f} {r['decompress_speed_mb_s']:>12.3f}",
+            flush=True,
+        )
+
+    _, missing = compare(data, on_result=show)
+    if missing:
+        print(f"Not installed on this machine, skipped: {', '.join(missing)}")
 
 
 def _cmd_gzip(args: argparse.Namespace) -> None:
@@ -551,10 +773,14 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_i.add_argument("input")
     p_i.set_defaults(func=_cmd_inspect)
 
-    p_t = sub.add_parser("tree", help="Display canonical Huffman table, Entropy H, L and Kraft sum")
+    p_t = sub.add_parser("tree", help="Show the codes, entropy H, average length L and Kraft sum of a raw or .zlab file")
     p_t.add_argument("input")
     p_t.add_argument("--limit", type=int, default=32)
     p_t.set_defaults(func=_cmd_tree)
+
+    p_b = sub.add_parser("compare", help="Compare all modes with gzip, zstd and xz on a file or directory")
+    p_b.add_argument("input")
+    p_b.set_defaults(func=_cmd_compare)
 
     p_g = sub.add_parser("gzip", help="Read/write RFC 1952 standard .gz files")
     p_g.add_argument("input")
@@ -562,6 +788,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_g.add_argument("-d", "--decompress", action="store_true")
     p_g.add_argument("-l", "--level", type=int, default=6)
     p_g.set_defaults(func=_cmd_gzip)
+
+    # Windows consoles may default to a legacy code page that cannot print Σ or Vietnamese
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
     args = parser.parse_args(argv)
     try:
@@ -573,6 +804,182 @@ def main(argv: Optional[List[str]] = None) -> None:
 
 if __name__ == "__main__":
     main()
+
+
+# === compare.py ===
+"""Measure ZipLab against gzip, zstd and xz on the current machine (F4).
+
+Command-line tools are used when installed. If one is missing, the matching module of the
+Python standard library is used instead when it exists; otherwise that tool is skipped.
+"""
+
+from __future__ import annotations
+
+import gzip
+import importlib
+import lzma
+import re
+import shutil
+import subprocess
+import sys
+import time
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+from .format import (
+    MODE_ADAPTIVE_HUFFMAN,
+    MODE_ARITHMETIC,
+    MODE_LZ77_HUFFMAN,
+    MODE_STATIC_HUFFMAN,
+    compress_bytes,
+    decompress_bytes,
+)
+
+ZIPLAB_MODES: Sequence[Tuple[str, str, int]] = (
+    ("static", "Huffman tĩnh", MODE_STATIC_HUFFMAN),
+    ("adaptive", "Huffman thích nghi (FGK)", MODE_ADAPTIVE_HUFFMAN),
+    ("lz77", "LZ77 + Huffman", MODE_LZ77_HUFFMAN),
+    ("arithmetic", "Mã số học", MODE_ARITHMETIC),
+)
+
+# tool -> (compress arguments, decompress arguments)
+EXTERNAL_TOOLS: Dict[str, Tuple[List[str], List[str]]] = {
+    "gzip": (["-6", "-c"], ["-d", "-c"]),
+    "zstd": (["-q", "-c"], ["-d", "-q", "-c"]),
+    "xz": (["-c"], ["-d", "-c"]),
+}
+
+# Keep Windows from flashing a console window for every subprocess
+_NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+
+
+def tool_version(tool: str) -> Optional[str]:
+    """Return e.g. "gzip 1.12", or None if the command is not installed."""
+    if shutil.which(tool) is None:
+        return None
+    try:
+        proc = subprocess.run([tool, "--version"], capture_output=True, text=True, timeout=5, **_NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"\d+(?:\.\d+)+", proc.stdout or proc.stderr)
+    return f"{tool} {match.group()}" if match else tool
+
+
+def _library_codec(tool: str) -> Optional[Tuple[Callable[[bytes], bytes], Callable[[bytes], bytes]]]:
+    if tool == "gzip":
+        return (lambda d: gzip.compress(d, compresslevel=6)), gzip.decompress
+    if tool == "xz":
+        return lzma.compress, lzma.decompress
+    if tool == "zstd":
+        try:
+            zstd = importlib.import_module("compression.zstd")  # Python 3.14+
+        except ImportError:
+            return None
+        return zstd.compress, zstd.decompress
+    return None
+
+
+def _speed(size: int, ms: float) -> float:
+    return round((size / 1e6) / (ms / 1000.0), 3) if ms > 0 else 0.0
+
+
+def _result(algo: str, display: str, family: str, original: int, compressed: int, comp_ms: float, decomp_ms: float) -> dict:
+    return {
+        "algo": algo,
+        "display": display,
+        "family": family,
+        "original_size": original,
+        "compressed_size": compressed,
+        "ratio": round(original / compressed, 4) if compressed else 0.0,
+        "space_saving_pct": round((1.0 - compressed / original) * 100.0, 2) if original else 0.0,
+        "bits_per_byte": round(compressed * 8.0 / original, 4) if original else 0.0,
+        "avg_code_length": None,
+        "kraft_sum": None,
+        "shannon_bound_ok": None,
+        "compress_ms": round(comp_ms, 3),
+        "decompress_ms": round(decomp_ms, 3),
+        "speed_mb_s": _speed(original, comp_ms),
+        "decompress_speed_mb_s": _speed(original, decomp_ms),
+        "sha256_match": True,
+    }
+
+
+def measure_mode(slug: str, data: bytes) -> dict:
+    """Compress and decompress `data` with one ZipLab mode, checking the round trip."""
+    display, mode_id = next((d, m) for s, d, m in ZIPLAB_MODES if s == slug)
+    blob, stats = compress_bytes(data, mode=mode_id)
+    restored, meta = decompress_bytes(blob)
+    if restored != data or meta["sha256"] != stats.sha256:
+        raise RuntimeError(f"ZipLab mode {slug} did not restore the original data")
+    result = _result(
+        slug, display, "ziplab", len(data), len(blob), stats.compression_time_ms, meta["decompression_time_ms"]
+    )
+    result.update(
+        avg_code_length=round(stats.avg_code_length, 4),
+        kraft_sum=round(stats.kraft_sum, 6),
+        shannon_bound_ok=stats.satisfies_shannon_bound if mode_id == MODE_STATIC_HUFFMAN else None,
+        crc32=stats.crc32_hex,
+    )
+    return result
+
+
+def measure_tool(tool: str, data: bytes) -> Optional[dict]:
+    """Measure an external tool, or return None when this machine has no way to run it.
+
+    Times of command-line tools include starting the process (a few milliseconds).
+    """
+    comp_args, decomp_args = EXTERNAL_TOOLS[tool]
+    if shutil.which(tool) is not None:
+        display = tool
+
+        def compress(d: bytes) -> bytes:
+            return subprocess.run([tool, *comp_args], input=d, capture_output=True, check=True, **_NO_WINDOW).stdout
+
+        def decompress(d: bytes) -> bytes:
+            return subprocess.run([tool, *decomp_args], input=d, capture_output=True, check=True, **_NO_WINDOW).stdout
+
+    else:
+        codec = _library_codec(tool)
+        if codec is None:
+            return None
+        display = f"{tool} (thư viện Python)"
+        compress, decompress = codec
+
+    t0 = time.perf_counter()
+    packed = compress(data)
+    t1 = time.perf_counter()
+    restored = decompress(packed)
+    t2 = time.perf_counter()
+    if restored != data:
+        raise RuntimeError(f"{tool} did not restore the original data")
+    return _result(tool, display, "external", len(data), len(packed), (t1 - t0) * 1000.0, (t2 - t1) * 1000.0)
+
+
+def compare(
+    data: bytes,
+    modes: Optional[Sequence[str]] = None,
+    tools: Optional[Sequence[str]] = None,
+    on_start: Optional[Callable[[str], None]] = None,
+    on_result: Optional[Callable[[dict], None]] = None,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> Tuple[List[dict], List[str]]:
+    """Run every mode and tool on `data`. Returns (results, tools missing on this machine)."""
+    results: List[dict] = []
+    missing: List[str] = []
+    jobs = [(s, measure_mode) for s in (modes if modes is not None else [m[0] for m in ZIPLAB_MODES])]
+    jobs += [(t, measure_tool) for t in (tools if tools is not None else EXTERNAL_TOOLS)]
+    for name, measure in jobs:
+        if should_stop():
+            break
+        if on_start:
+            on_start(name)
+        result = measure(name, data)
+        if result is None:
+            missing.append(name)
+            continue
+        results.append(result)
+        if on_result:
+            on_result(result)
+    return results, missing
 
 
 # === crc32.py ===
@@ -1066,6 +1473,7 @@ from typing import Dict, List, Optional, Tuple
 from .bitstream import BitReader, BitWriter
 
 _MAX_NODES = 515  # 2 * 256 + 1 = 513 (plus slack for NYT)
+NYT_SYMBOL = -1  # marks the "not yet transmitted" leaf
 
 
 class _FGKNode:
@@ -1108,13 +1516,33 @@ class _AdaptiveHuffmanTree:
         bits.reverse()
         return bits
 
-    def _find_highest_order_same_weight(self, weight: int) -> Optional[_FGKNode]:
-        best: Optional[_FGKNode] = None
-        for node in self.nodes_by_order.values():
-            if node.weight == weight:
-                if best is None or node.order > best.order:
-                    best = node
-        return best
+    def _block_leader(self, node: _FGKNode) -> _FGKNode:
+        """Highest-order node with the same weight as `node`.
+
+        Weights never decrease with `order` (sibling property), so equal weights are
+        contiguous and it is enough to climb from `node` to the end of its block.
+        """
+        weight = node.weight
+        order = node.order
+        nodes = self.nodes_by_order
+        while order < _MAX_NODES and nodes[order + 1].weight == weight:
+            order += 1
+        return nodes[order]
+
+    def codes(self) -> Dict[int, Tuple[int, int]]:
+        """Current code of every leaf as symbol -> (value, length), including NYT."""
+        table: Dict[int, Tuple[int, int]] = {}
+        stack = [(self.root, 0, 0)]
+        while stack:
+            node, value, depth = stack.pop()
+            if node.is_leaf:
+                assert node.symbol is not None
+                table[node.symbol] = (value, depth)
+            else:
+                assert node.left is not None and node.right is not None
+                stack.append((node.left, value << 1, depth + 1))
+                stack.append((node.right, (value << 1) | 1, depth + 1))
+        return table
 
     def _swap(self, a: _FGKNode, b: _FGKNode) -> None:
         if a is b or a.parent is None or b.parent is None:
@@ -1161,32 +1589,16 @@ class _AdaptiveHuffmanTree:
             self.leaves[symbol] = new_leaf
             self.nyt = new_nyt
 
-            # Increment new leaf first, then old_nyt up to root
             node = new_leaf
-            while node is not None:
-                highest = self._find_highest_order_same_weight(node.weight)
-                if (
-                    highest is not None
-                    and highest is not node
-                    and highest is not node.parent
-                    and highest is not self.root
-                ):
-                    self._swap(node, highest)
-                node.weight += 1
-                node = node.parent
-        else:
-            # Standard FGK increment loop
-            while node is not None:
-                highest = self._find_highest_order_same_weight(node.weight)
-                if (
-                    highest is not None
-                    and highest is not node
-                    and highest is not node.parent
-                    and highest is not self.root
-                ):
-                    self._swap(node, highest)
-                node.weight += 1
-                node = node.parent
+
+        # Increment weights from the leaf up to the root, moving each node to the end of
+        # its block first. A block led by the node's own parent needs no swap (T4, case 2b).
+        while node is not None:
+            leader = self._block_leader(node)
+            if leader is not node and leader is not node.parent and leader is not self.root:
+                self._swap(node, leader)
+            node.weight += 1
+            node = node.parent
 
     def verify_sibling_property(self) -> Tuple[bool, str]:
         """Explicitly verify the FGK Sibling Property (T4).
@@ -1315,6 +1727,14 @@ class AdaptiveHuffmanDecoder:
                 if not ok:
                     raise AssertionError(f"Sibling property violated during decode: {msg}")
         return bytes(out)
+
+
+def build_adaptive_tree(data: bytes) -> _AdaptiveHuffmanTree:
+    """Return the FGK tree as it stands after processing all of `data`."""
+    tree = _AdaptiveHuffmanTree()
+    for b in data:
+        tree.update(b)
+    return tree
 
 
 def encode_adaptive_huffman(data: bytes, check_invariant: bool = False) -> Tuple[bytes, float]:
@@ -1629,12 +2049,16 @@ def lz77_compress(
     min_match: int = 3,
     max_match: int = 258,
     max_chain: int = 64,
+    stats: Optional[Dict[str, int]] = None,
 ) -> List[LZ77Token]:
     """Compress `data` into a stream of LZ77 literal and (distance, length) tokens.
 
     Uses a 3-byte hash table with bounded collision chains:
-        Expected time: O(n * avg_chain), bounded worst-case O(n * max_chain * max_match).
-        Space: O(window_size + hash_buckets).
+        Worst-case time: O(n * min(window_size, max_chain) * max_match).
+        Space: O(n + hash_buckets), since `prev` keeps one link per input position.
+
+    If `stats` is given, it receives `searches` (positions where a match was looked for)
+    and `probes` (candidates examined), whose quotient is the average chain length.
     """
     n = len(data)
     if n == 0:
@@ -1644,6 +2068,7 @@ def lz77_compress(
     head: Dict[int, int] = {}
     prev = [-1] * n
     pos = 0
+    searches = probes = 0
 
     while pos < n:
         best_len = 0
@@ -1672,6 +2097,8 @@ def lz77_compress(
                                 break
                 cand = prev[cand]
                 chain += 1
+            searches += 1
+            probes += chain
 
             # Insert current position into hash chain
             prev[pos] = head.get(h, -1)
@@ -1690,6 +2117,8 @@ def lz77_compress(
             tokens.append(LZ77Token(literal=data[pos]))
             pos += 1
 
+    if stats is not None:
+        stats.update(searches=searches, probes=probes)
     return tokens
 
 
@@ -1715,7 +2144,7 @@ def lz77_decompress(tokens: List[LZ77Token]) -> bytes:
 
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .bitstream import BitReader, BitWriter
 from .huffman_static import (
@@ -1753,6 +2182,20 @@ _EOB_SYMBOL = 256
 
 # The distance alphabet (symbols 0..29) cannot express anything beyond 32 KiB
 MAX_WINDOW_SIZE = 32768
+
+
+def length_range(symbol: int) -> Tuple[int, int]:
+    """Match lengths covered by a length symbol (257..285)."""
+    if symbol == 285:
+        return 258, 258
+    base = _LEN_BASE[symbol - 257]
+    return base, min(base + (1 << _LEN_EXTRA[symbol - 257]) - 1, 257)
+
+
+def distance_range(symbol: int) -> Tuple[int, int]:
+    """Distances covered by a distance symbol (0..29)."""
+    base = _DIST_BASE[symbol]
+    return base, base + (1 << _DIST_EXTRA[symbol]) - 1
 
 
 def _encode_length(length: int) -> Tuple[int, int, int]:
@@ -1860,8 +2303,16 @@ def encode_lz77_huffman(
     return payload, tokens, ll_lengths, avg_ll
 
 
-def decode_lz77_huffman(payload: bytes, original_size: int) -> bytes:
-    """Decompress a Mode 3 (LZ77 + Canonical Huffman) payload."""
+def decode_lz77_huffman(
+    payload: bytes,
+    original_size: int,
+    litlen_freq: Optional[Dict[int, int]] = None,
+    dist_freq: Optional[Dict[int, int]] = None,
+) -> bytes:
+    """Decompress a Mode 3 (LZ77 + Canonical Huffman) payload.
+
+    The optional dictionaries receive how often each symbol of either code occurs.
+    """
     if original_size == 0:
         return b""
     ll_lengths, off1 = deserialize_code_lengths(payload, 0)
@@ -1873,6 +2324,8 @@ def decode_lz77_huffman(payload: bytes, original_size: int) -> bytes:
     out = bytearray()
     while True:
         sym = ll_dec.decode_symbol(reader)
+        if litlen_freq is not None:
+            litlen_freq[sym] = litlen_freq.get(sym, 0) + 1
         if sym == _EOB_SYMBOL:
             break
         if sym < 256:
@@ -1888,6 +2341,8 @@ def decode_lz77_huffman(payload: bytes, original_size: int) -> bytes:
             if lextra > 0:
                 length += reader.read_bits(lextra)
             dsym = d_dec.decode_symbol(reader)
+            if dist_freq is not None:
+                dist_freq[dsym] = dist_freq.get(dsym, 0) + 1
             if not (0 <= dsym < len(_DIST_BASE)):
                 raise ValueError(f"Invalid distance symbol: {dsym}")
             dist = _DIST_BASE[dsym]

@@ -1,4 +1,4 @@
-"""ZipLab: Lossless file compression library implementing Huffman, Adaptive Huffman (Vitter), LZ77+Huffman, and Arithmetic Coding."""
+"""ZipLab: Lossless file compression library implementing Huffman, Adaptive Huffman (FGK), LZ77+Huffman, and Arithmetic Coding."""
 
 from .crc32 import crc32
 from .metrics import (

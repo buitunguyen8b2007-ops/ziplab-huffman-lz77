@@ -147,10 +147,32 @@ Trong [`ziplab/lz77.py`](../ziplab/lz77.py):
 - Giới hạn chiều dài chuỗi xung đột tối đa $C$ (`max_chain = 64`) và chiều dài khớp tối đa $M$ (`max_match = 258`).
 
 **Độ phức tạp:**
-- **Không gian:** $O(n)$ cho `prev` (hoặc $O(W + B)$ với bộ đệm vòng $B = 2^{15}$ bucket).
-- **Thời gian trung bình (khi băm phân bố đều):** $O(n \cdot \bar{c})$ với $\bar{c} \le C$ là độ dài chuỗi va chạm trung bình (gần như tuyến tính $O(n)$).
-- **Thời gian xấu nhất (dữ liệu lặp đồng nhất toàn `0x00`):** Thay vì $O(n \cdot W \cdot M)$ như tìm kiếm vét cạn, giới hạn $C$ chặn thời gian xấu nhất còn $O(n \cdot C \cdot M)$.
-- **Ảnh hưởng của $W$:** Khi tăng $W$, số ứng viên xa hơn trong quá khứ có thể khớp dài hơn (tăng tỷ lệ nén), nhưng xác suất phải duyệt sâu hơn trong chuỗi băm và bộ nhớ đệm tăng theo $W$ (minh họa trực tiếp trong biểu đồ **Window Size Scaling** ở tab Đánh giá hiệu năng).
+- **Không gian:** $O(n + B)$ với $B = 2^{15}$ bucket, vì `prev` lưu một liên kết cho mỗi vị trí của dữ liệu. (Có thể giảm còn $O(W + B)$ nếu dùng bộ đệm vòng.)
+- **Thời gian:** xem Mệnh đề 1.
+- **Giải nén:** $O(n)$, không phụ thuộc $W$, vì mỗi byte đầu ra chỉ được chép một lần.
+
+> **Mệnh đề 1 (Độ phức tạp theo kích thước cửa sổ).** Với cửa sổ $W$, giới hạn chuỗi $C$ và chiều dài khớp tối đa $M$, thời gian nén là
+> $$T(n, W) = O\big(n \cdot \min(W, C) \cdot M\big).$$
+
+**Chứng minh.** Bộ nén tìm khớp tại nhiều nhất $n$ vị trí (mỗi token một lần). Tại vị trí $i$, vòng lặp đi ngược chuỗi băm và dừng khi `pos - cand > W` hoặc khi đã xét $C$ ứng viên. Các ứng viên trong một chuỗi là các vị trí phân biệt và giảm dần, nên có không quá $W$ ứng viên thuộc đoạn $[i - W, i - 1]$. Vậy mỗi lần tìm xét nhiều nhất $\min(W, C)$ ứng viên, mỗi ứng viên so sánh không quá $M$ byte, tốn $O(\min(W, C) \cdot M)$. Ngoài ra, mỗi vị trí được chèn vào bảng băm đúng một lần với chi phí $O(1)$, tổng cộng $O(n)$. Cộng lại ta được điều phải chứng minh. $\square$
+
+**Hệ quả.**
+- Nếu không giới hạn chuỗi ($C \ge W$), cận trở thành $O(n \cdot W \cdot M)$: **tuyến tính theo $W$**.
+- Nếu $C$ cố định và $W \ge C$, cận là $O(n \cdot C \cdot M)$: **không còn phụ thuộc $W$**. Đây là lý do có tham số `max_chain = 64`.
+- **Trường hợp trung bình:** nếu $\bar c(W)$ là số ứng viên trung bình mỗi lần tìm thì thời gian là $O(n + n \cdot \bar c(W) \cdot M)$. Với dữ liệu có phân bố ổn định, một chuỗi 3 byte cho trước xuất hiện trong cửa sổ với số lần tỷ lệ với $W$, nên khi chưa chạm giới hạn $C$ ta kỳ vọng $\bar c(W) \approx \alpha W$.
+
+**Kiểm chứng thực nghiệm** trên `alice29.txt` (152 089 byte). Số ứng viên là số đếm chính xác nên lặp lại được, khác với thời gian chạy vốn dao động theo máy:
+
+| $W$ (byte) | Tỷ lệ nén | $\bar c$ không giới hạn | $\bar c$ với $C = 64$ |
+|---:|---:|---:|---:|
+| 256 | 1,978× | 0,36 | 0,35 |
+| 1 024 | 2,191× | 1,47 | 1,40 |
+| 4 096 | 2,402× | 5,60 | 5,38 |
+| 8 192 | 2,509× | 11,05 | 9,49 |
+| 16 384 | 2,608× | 21,44 | 15,69 |
+| 32 768 | 2,699× | 40,74 | 22,62 |
+
+Khi không giới hạn, $\bar c$ tăng khoảng 113 lần trong khi $W$ tăng 128 lần, tức gần tuyến tính như dự đoán. Với $C = 64$, đường cong bẹt dần khi $W$ lớn vì nhiều chuỗi đã chạm giới hạn. Tỷ lệ nén tăng theo $W$ nhưng chậm dần. Đây chính là sự đánh đổi được vẽ trong biểu đồ ở tab **Đánh giá hiệu năng**.
 
 ### 4.2. Huffman thích nghi (FGK) và Bảo toàn Tính chất Anh em (Sibling Property)
 > **Định nghĩa (Tính chất anh em — Gallager 1978).** Một cây nhị phân có trọng số thỏa mãn *tính chất anh em* khi và chỉ khi:

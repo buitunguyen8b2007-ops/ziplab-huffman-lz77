@@ -373,6 +373,8 @@ def build_huffman_tree_canonical(freqs):
           <td class="num">${r.avg_code_length !== null ? r.avg_code_length.toFixed(4) : "—"}</td>
           <td class="num">${r.compress_ms.toFixed(2)}</td>
           <td class="num">${r.decompress_ms.toFixed(2)}</td>
+          <td class="num">${r.speed_mb_s.toFixed(2)}</td>
+          <td class="num">${r.decompress_speed_mb_s.toFixed(2)}</td>
           <td>${badge}</td>
         </tr>`;
       })
