@@ -1,4 +1,8 @@
-"""Extension: RFC 1952 gzip header/trailer writer and reader (interoperable with GNU gzip)."""
+"""Extension: RFC 1952 gzip header/trailer writer and reader (interoperable with GNU gzip).
+
+ZipLab implements the RFC 1952 container (header, optional fields, CRC-32, ISIZE,
+multi-member files). The inner RFC 1951 DEFLATE stream is handled by Python's `zlib`.
+"""
 
 from __future__ import annotations
 
@@ -43,16 +47,43 @@ def compress_gzip(data: bytes, filename: Optional[str] = None, level: int = 6, m
 
 
 def decompress_gzip(gz_bytes: bytes) -> Tuple[bytes, dict]:
-    """Parse and validate an RFC 1952 .gz stream, verifying CRC-32 and ISIZE."""
-    if len(gz_bytes) < 18:
+    """Parse an RFC 1952 .gz file (one or more members), verifying each CRC-32 and ISIZE.
+
+    The returned metadata describes the first member, except `isize` and `crc32`, which
+    cover the whole output, and `members`, which counts the members.
+    """
+    out = bytearray()
+    first: dict = {}
+    pos = 0
+    members = 0
+    while True:
+        data, meta, pos = _read_member(gz_bytes, pos)
+        out.extend(data)
+        members += 1
+        if members == 1:
+            first = meta
+        # Zero padding after the last member is allowed (e.g. tape blocks)
+        if not gz_bytes[pos:].strip(b"\x00"):
+            break
+    raw = bytes(out)
+    if members > 1:
+        first["crc32"] = f"{crc32(raw):08x}"
+        first["isize"] = len(raw) & 0xFFFFFFFF
+    first["members"] = members
+    return raw, first
+
+
+def _read_member(gz_bytes: bytes, pos: int) -> Tuple[bytes, dict, int]:
+    """Decode the gzip member starting at `pos`; return (data, metadata, end offset)."""
+    if len(gz_bytes) - pos < 18:
         raise ValueError("Truncated gzip stream")
-    id1, id2, cm, flags, mtime, xfl, os_id = struct.unpack_from("<BBBBIBB", gz_bytes, 0)
+    id1, id2, cm, flags, mtime, xfl, os_id = struct.unpack_from("<BBBBIBB", gz_bytes, pos)
     if id1 != _ID1 or id2 != _ID2:
         raise ValueError(f"Invalid gzip magic bytes: {id1:#04x} {id2:#04x}")
     if cm != _CM_DEFLATE:
         raise ValueError(f"Unsupported gzip compression method: {cm}")
 
-    pos = 10
+    pos += 10
     if flags & _FLAG_FEXTRA:
         if pos + 2 > len(gz_bytes):
             raise ValueError("Truncated gzip FEXTRA length")
@@ -81,10 +112,16 @@ def decompress_gzip(gz_bytes: bytes) -> Tuple[bytes, dict]:
     if len(gz_bytes) < pos + 8:
         raise ValueError("Truncated gzip trailer")
 
-    deflate_data = gz_bytes[pos:-8]
-    expected_crc, expected_isize = struct.unpack_from("<II", gz_bytes, len(gz_bytes) - 8)
+    inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+    try:
+        decomp = inflater.decompress(gz_bytes[pos:])
+    except zlib.error as exc:
+        raise ValueError(f"Corrupted DEFLATE stream: {exc}") from exc
+    end = len(gz_bytes) - len(inflater.unused_data)
+    if not inflater.eof or end + 8 > len(gz_bytes):
+        raise ValueError("Truncated gzip stream")
+    expected_crc, expected_isize = struct.unpack_from("<II", gz_bytes, end)
 
-    decomp = zlib.decompress(deflate_data, -zlib.MAX_WBITS)
     actual_crc = crc32(decomp)
     actual_isize = len(decomp) & 0xFFFFFFFF
 
@@ -102,4 +139,4 @@ def decompress_gzip(gz_bytes: bytes) -> Tuple[bytes, dict]:
         "crc32": f"{actual_crc:08x}",
         "isize": actual_isize,
     }
-    return decomp, meta
+    return decomp, meta, end + 8

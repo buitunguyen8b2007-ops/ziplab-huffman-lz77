@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import List, Optional
 
 from .format import compress_path, decompress_path, inspect_zlab
 from .gzip_codec import compress_gzip, decompress_gzip
 from .huffman_static import assign_code_lengths, build_canonical_codes, build_huffman_tree
+from .lz77_huffman import MAX_WINDOW_SIZE
 from .metrics import compute_average_length, compute_entropy, compute_frequencies, compute_kraft_sum
 
 
@@ -56,7 +58,9 @@ def _cmd_tree(args: argparse.Namespace) -> None:
     kraft = compute_kraft_sum(lengths)
 
     print(f"Huffman Analysis for {args.input} ({len(data):,} bytes, |Σ|={len(freqs)})")
-    print(f"  H = {h:.6f} bits/symbol | L = {avg_l:.6f} bits/symbol | H <= L < H+1: {h <= avg_l < h + 1}")
+    # The upper bound L < H+1 only holds for |Σ| >= 2 (a lone symbol has H = 0 but L = 1)
+    bound = str(h - 1e-9 <= avg_l < h + 1) if len(freqs) >= 2 else "n/a (|Σ| < 2)"
+    print(f"  H = {h:.6f} bits/symbol | L = {avg_l:.6f} bits/symbol | H <= L < H+1: {bound}")
     print(f"  Kraft sum = {kraft:.6f} <= 1.0")
     print(f"{'Byte':>6} {'Char':>6} {'Freq':>8} {'Prob':>9} {'Len':>5}  Canonical Code")
     for sym, length in sorted(lengths.items(), key=lambda kv: (kv[1], kv[0]))[: args.limit]:
@@ -85,7 +89,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_c.add_argument("input")
     p_c.add_argument("output")
     p_c.add_argument("-m", "--mode", default="lz77", choices=["static", "adaptive", "lz77", "arithmetic"])
-    p_c.add_argument("-w", "--window", type=int, default=32768)
+    p_c.add_argument("-w", "--window", type=int, default=MAX_WINDOW_SIZE, help=f"LZ77 window size in bytes (1..{MAX_WINDOW_SIZE})")
     p_c.set_defaults(func=_cmd_compress)
 
     p_d = sub.add_parser("decompress", help="Decompress a .zlab file or directory archive")
@@ -110,7 +114,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_g.set_defaults(func=_cmd_gzip)
 
     args = parser.parse_args(argv)
-    args.func(args)
+    try:
+        args.func(args)
+    except (ValueError, OSError) as exc:
+        print(f"ziplab: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":

@@ -325,7 +325,7 @@ def build_huffman_tree_canonical(freqs):
 
       const toolsList = Object.entries(state.benchData.environment.tools)
         .filter(([, v]) => Boolean(v))
-        .map(([k, v]) => `${k} (${v})`)
+        .map(([, v]) => v)
         .join(", ");
       document.getElementById("benchMetaText").textContent =
         `Đo thực tế bằng Python ${state.benchData.environment.python} đối chiếu cùng ${toolsList}. Mọi tệp giải nén đã được xác nhận khớp SHA-256 tuyệt đối.`;
@@ -395,7 +395,7 @@ def build_huffman_tree_canonical(freqs):
             const entries = ZipLab.unpackDirectory(data);
             setStatus(
               "ok",
-              `Giải nén archive thư mục <strong>${file.name}</strong> thành công (${entries.length} tệp, CRC-32 <code>${meta.actualCrc32}</code> hợp lệ): ${entries.map((e) => `<code>${e.path}</code>`).join(", ")}`
+              `Giải nén archive thư mục <strong>${file.name}</strong> thành công (${entries.filter((e) => !e.path.endsWith("/")).length} tệp, CRC-32 <code>${meta.actualCrc32}</code> hợp lệ): ${entries.map((e) => `<code>${e.path}</code>`).join(", ")}`
             );
           } else {
             const outName = file.name.replace(/\.zlab$/i, "") || "restored.bin";

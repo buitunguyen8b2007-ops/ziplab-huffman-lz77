@@ -279,8 +279,8 @@
     <section id="tab-benchmarks" class="tab-panel" role="tabpanel">
       <div class="panel-head">
         <div>
-          <h2>Đánh giá hiệu năng thực tế: ZipLab vs gzip &amp; xz (F4, N1, N2)</h2>
-          <p id="benchMetaText">Số liệu được đo thực tế bằng Python 3 trên 8 tệp mẫu (corpus kiểu Canterbury + 5 loại tệp tự chọn: văn bản tiếng Việt, mã nguồn, CSV, ảnh BMP, tệp đã nén + tín hiệu siêu lệch mở rộng).</p>
+          <h2>Đánh giá hiệu năng thực tế: ZipLab vs gzip, zstd &amp; xz (F4, N1, N2)</h2>
+          <p id="benchMetaText">Số liệu được đo thực tế bằng Python 3 trên 17 tệp: 11 tệp Canterbury Corpus nguyên bản, 5 loại tệp tự chọn (văn bản tiếng Việt, mã nguồn, CSV, ảnh BMP, tệp đã nén) và 1 tín hiệu siêu lệch.</p>
         </div>
       </div>
 
@@ -308,7 +308,7 @@
           <div id="paretoChartContainer"></div>
           <div class="legend-inline" style="margin-top:8px;">
             <span><span class="legend-dot" style="background:#0B315E;"></span>ZipLab (đặc)</span>
-            <span><span class="legend-dot" style="background:#fff; border:2px solid #475569;"></span>Công cụ hệ thống: gzip / xz (rỗng)</span>
+            <span><span class="legend-dot" style="background:#fff; border:2px solid #475569;"></span>Công cụ hệ thống: gzip / zstd / xz (rỗng)</span>
           </div>
         </div>
 
@@ -381,7 +381,7 @@
           <h4>Cận dưới ($H \le L$) &amp; Cận trên ($L_{\text{Huff}} &lt; H + 1$)</h4>
           <p>Áp dụng $\ln x \le x - 1$ với $Z = \sum_a 2^{-\ell_a} \le 1$:</p>
           <div class="math-block">$$H - L = \sum_a p_a \log_2 \frac{2^{-\ell_a}}{p_a} \le \frac{1}{\ln 2}\left(\sum_a 2^{-\ell_a} - \sum_a p_a\right) = \frac{Z - 1}{\ln 2} \le 0 \implies H \le L$$</div>
-          <p>Chọn độ dài Shannon–Fano $\ell_a^* = \lceil -\log_2 p_a \rceil$. Dãy này thỏa $\sum_a 2^{-\ell_a^*} \le \sum_a p_a = 1$ nên tồn tại mã tiền tố tương ứng. Do Huffman tối ưu:</p>
+          <p>Giả thiết $|\Sigma| \ge 2$ (nếu chỉ có một ký tự thì $H = 0$ nhưng $L = 1$, cận trên không còn đúng). Chọn độ dài Shannon–Fano $\ell_a^* = \lceil -\log_2 p_a \rceil \ge 1$. Dãy này thỏa $\sum_a 2^{-\ell_a^*} \le \sum_a p_a = 1$ nên tồn tại mã tiền tố tương ứng. Do Huffman tối ưu:</p>
           <div class="math-block">$$L_{\text{Huff}} \le \sum_a p_a \ell_a^* &lt; \sum_a p_a(-\log_2 p_a + 1) = H + 1$$</div>
         </div>
       </details>
@@ -403,7 +403,8 @@
           <h4>Bảo toàn Tính chất anh em (Sibling Property) — FGK</h4>
           <p>Mọi nút (trừ gốc) có anh em và khi liệt kê theo <code>order</code> tăng dần từ dưới lên trên, trái sang phải thì trọng số <strong>không giảm</strong> và mọi cặp liên tiếp $(v_{2j-1}, v_{2j})$ có cùng cha:</p>
           <p><strong>1. Ký tự mới:</strong> Tách nút <code>NYT</code> (trọng số 0, đứng đầu dãy) thành hai con <code>new_nyt</code> (0) và <code>leaf(a)</code> (0). Hai con vẫn đứng cạnh nhau ở đầu dãy trọng số 0 nên bất biến được giữ nguyên.</p>
-          <p><strong>2. Tăng trọng số:</strong> Trước khi tăng <code>u.weight</code> từ $w$ lên $w+1$, hoán đổi cây con <code>u</code> với nút <code>highest</code> có <code>order</code> lớn nhất cùng trọng số $w$. Do cùng trọng số, dãy trọng số và các cặp anh em theo vị trí <code>order</code> không đổi. Vì <code>u</code> nay nằm ở <em>cuối khối</em> trọng số $w$, nút kế tiếp có trọng số $\ge w+1$ nên tăng <code>u.weight</code> lên $w+1$ vẫn giữ thứ tự không giảm!</p>
+          <p><strong>2. Tăng trọng số:</strong> Trước khi tăng <code>u.weight</code> từ $w$ lên $w+1$, hoán đổi cây con <code>u</code> với nút <code>highest</code> có <code>order</code> lớn nhất cùng trọng số $w$. Do cùng trọng số, dãy trọng số và các cặp anh em theo vị trí <code>order</code> không đổi. Vì <code>u</code> nay nằm ở <em>cuối khối</em> trọng số $w$, nút kế tiếp có trọng số $\ge w+1$ nên tăng <code>u.weight</code> lên $w+1$ vẫn giữ thứ tự không giảm.</p>
+          <p><strong>3. Khi <code>highest</code> là cha $p$ của <code>u</code>:</strong> Lúc này $w(p) = w(u)$ nên anh em của <code>u</code> là <code>NYT</code>, và $u = v_2$, $p = v_3$ luôn đứng liền kề (Bổ đề 2 trong <code>proofs.md</code>). Thuật toán không hoán đổi mà tăng <code>u</code> tại chỗ: thứ tự tạm thời bị vi phạm giữa $v_2$ và $v_3$, rồi được khôi phục ngay ở bước kế tiếp khi $p$ cũng tăng lên $w+1$.</p>
           <p><em>Bộ kiểm thử <code>pytest</code> xác minh trực tiếp hàm <code>verify_sibling_property()</code> sau từng byte một trên cả quá trình nén và giải nén.</em></p>
         </div>
       </details>
@@ -430,7 +431,7 @@
           <h4>Mã số học (Arithmetic Coding) vs Huffman trên phân phối lệch</h4>
           <p>Trên tệp <code>skewed_signal.bin</code> (16,384 B, 96% byte <code>0x00</code>, entropy $H = 0.236$ bit/byte): Huffman tĩnh bị chặn bởi độ dài nguyên tối thiểu <strong>1.000 b/B</strong> (2,080 B), trong khi <strong>Mã số học 32-bit</strong> đạt <strong>0.236 b/B</strong> (<strong>515 B</strong> — nén 31.8×, vượt cả <code>gzip</code> 899 B và <code>xz</code> 868 B!).</p>
           <h4>Chuẩn gzip RFC 1952</h4>
-          <p>Thư viện Python (<code>ziplab/gzip_codec.py</code>) đọc/ghi trực tiếp định dạng <code>.gz</code> chuẩn RFC 1952 và đã qua kiểm thử tương thích hai chiều với GNU <code>gzip 1.12</code>. Trên web, nút <strong>Tải .gz</strong> tạo tệp RFC 1952 ngay trên trình duyệt bằng <code>CompressionStream('gzip')</code>.</p>
+          <p>Thư viện Python (<code>ziplab/gzip_codec.py</code>) đọc/ghi định dạng <code>.gz</code> chuẩn RFC 1952 (tự xử lý header, CRC-32, ISIZE; luồng DEFLATE bên trong dùng <code>zlib</code> của Python) và đã qua kiểm thử tương thích hai chiều với GNU <code>gzip 1.12</code>. Trên web, nút <strong>Tải .gz</strong> tạo tệp RFC 1952 ngay trên trình duyệt bằng <code>CompressionStream('gzip')</code>.</p>
         </div>
       </details>
     </section>

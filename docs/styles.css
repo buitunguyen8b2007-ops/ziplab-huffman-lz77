@@ -239,8 +239,16 @@ code {
   box-shadow: var(--shadow-sm);
 }
 
-.surface + .surface {
+.surface + .surface,
+.grid-2 + .surface,
+.grid-equal + .surface {
   margin-top: 18px;
+}
+
+/* Inside a grid, `gap` already spaces the cards */
+.grid-2 > .surface,
+.grid-equal > .surface {
+  margin-top: 0;
 }
 
 .surface-title {
@@ -860,6 +868,11 @@ table.data-table tbody tr:hover {
   gap: 12px;
   margin-bottom: 14px;
 }
+/* Let long file names shrink instead of widening the page on phones */
+.chart-toolbar > * {
+  min-width: 0;
+  max-width: 100%;
+}
 select.ui-select {
   font-family: inherit;
   font-size: 0.86rem;
@@ -869,6 +882,7 @@ select.ui-select {
   background: #fff;
   color: var(--ink);
   min-width: 260px;
+  max-width: 100%;
 }
 .chart-svg {
   width: 100%;

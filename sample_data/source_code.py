@@ -101,6 +101,7 @@ if __name__ == "__main__":
 
 from __future__ import annotations
 
+import math
 import struct
 from typing import Dict, List, Tuple
 
@@ -239,6 +240,17 @@ def decode_arithmetic(payload: bytes, original_size: int) -> bytes:
     total = running
     if total == 0:
         raise ValueError("Empty frequency table in arithmetic payload")
+    if sym_count == 1:
+        # A lone symbol carries 0 bits of information; the size alone defines the data
+        return bytes([symbols[0]]) * original_size
+
+    # Each symbol costs at least log2(total / max_count) bits. Reject sizes that the
+    # payload cannot hold (1% + 34 bits of slack covers integer rounding and the flush).
+    max_count = max(hi - lo for lo, hi in zip(cum_low, cum_high))
+    if max_count < total:
+        capacity = ((len(payload) - offset) * 8 + 34) / math.log2(total / max_count) * 1.01
+        if original_size > capacity:
+            raise ValueError(f"Declared size {original_size} is impossible for this payload")
 
     reader = BitReader(payload[offset:])
 
@@ -442,12 +454,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import List, Optional
 
 from .format import compress_path, decompress_path, inspect_zlab
 from .gzip_codec import compress_gzip, decompress_gzip
 from .huffman_static import assign_code_lengths, build_canonical_codes, build_huffman_tree
+from .lz77_huffman import MAX_WINDOW_SIZE
 from .metrics import compute_average_length, compute_entropy, compute_frequencies, compute_kraft_sum
 
 
@@ -494,7 +508,9 @@ def _cmd_tree(args: argparse.Namespace) -> None:
     kraft = compute_kraft_sum(lengths)
 
     print(f"Huffman Analysis for {args.input} ({len(data):,} bytes, |Σ|={len(freqs)})")
-    print(f"  H = {h:.6f} bits/symbol | L = {avg_l:.6f} bits/symbol | H <= L < H+1: {h <= avg_l < h + 1}")
+    # The upper bound L < H+1 only holds for |Σ| >= 2 (a lone symbol has H = 0 but L = 1)
+    bound = str(h - 1e-9 <= avg_l < h + 1) if len(freqs) >= 2 else "n/a (|Σ| < 2)"
+    print(f"  H = {h:.6f} bits/symbol | L = {avg_l:.6f} bits/symbol | H <= L < H+1: {bound}")
     print(f"  Kraft sum = {kraft:.6f} <= 1.0")
     print(f"{'Byte':>6} {'Char':>6} {'Freq':>8} {'Prob':>9} {'Len':>5}  Canonical Code")
     for sym, length in sorted(lengths.items(), key=lambda kv: (kv[1], kv[0]))[: args.limit]:
@@ -523,7 +539,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_c.add_argument("input")
     p_c.add_argument("output")
     p_c.add_argument("-m", "--mode", default="lz77", choices=["static", "adaptive", "lz77", "arithmetic"])
-    p_c.add_argument("-w", "--window", type=int, default=32768)
+    p_c.add_argument("-w", "--window", type=int, default=MAX_WINDOW_SIZE, help=f"LZ77 window size in bytes (1..{MAX_WINDOW_SIZE})")
     p_c.set_defaults(func=_cmd_compress)
 
     p_d = sub.add_parser("decompress", help="Decompress a .zlab file or directory archive")
@@ -548,7 +564,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     p_g.set_defaults(func=_cmd_gzip)
 
     args = parser.parse_args(argv)
-    args.func(args)
+    try:
+        args.func(args)
+    except (ValueError, OSError) as exc:
+        print(f"ziplab: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":
@@ -760,16 +780,21 @@ def decompress_bytes(blob: bytes, verify_crc: bool = True, check_invariant: bool
     orig_size = meta["original_size"]
 
     t0 = time.perf_counter()
-    if mode_id == MODE_STATIC_HUFFMAN:
-        raw = decode_static_huffman(payload, orig_size)
-    elif mode_id == MODE_ADAPTIVE_HUFFMAN:
-        raw = decode_adaptive_huffman(payload, orig_size, check_invariant=check_invariant)
-    elif mode_id == MODE_LZ77_HUFFMAN:
-        raw = decode_lz77_huffman(payload, orig_size)
-    elif mode_id == MODE_ARITHMETIC:
-        raw = decode_arithmetic(payload, orig_size)
-    else:
-        raise ValueError(f"Unsupported mode: {mode_id}")
+    try:
+        if mode_id == MODE_STATIC_HUFFMAN:
+            raw = decode_static_huffman(payload, orig_size)
+        elif mode_id == MODE_ADAPTIVE_HUFFMAN:
+            raw = decode_adaptive_huffman(payload, orig_size, check_invariant=check_invariant)
+        elif mode_id == MODE_LZ77_HUFFMAN:
+            raw = decode_lz77_huffman(payload, orig_size)
+        elif mode_id == MODE_ARITHMETIC:
+            raw = decode_arithmetic(payload, orig_size)
+        else:
+            raise ValueError(f"Unsupported mode: {mode_id}")
+    except EOFError as exc:
+        raise ValueError("Corrupted .zlab payload: unexpected end of bitstream") from exc
+    except (MemoryError, OverflowError) as exc:
+        raise ValueError(f"Corrupted .zlab header: cannot allocate {orig_size} bytes") from exc
     decomp_ms = (time.perf_counter() - t0) * 1000.0
 
     actual_crc = crc32(raw)
@@ -787,19 +812,26 @@ def decompress_bytes(blob: bytes, verify_crc: bool = True, check_invariant: bool
 
 
 def pack_directory(dir_path: str | os.PathLike) -> Tuple[bytes, List[str]]:
-    """Serialize a directory tree deterministically into a ZipLab bundle."""
+    """Serialize a directory tree deterministically into a ZipLab bundle.
+
+    Empty directories are stored as zero-length entries whose path ends with "/".
+    """
     base = Path(dir_path).resolve()
     if not base.is_dir():
         raise NotADirectoryError(f"Not a directory: {base}")
 
-    files = sorted(p for p in base.rglob("*") if p.is_file())
+    files = sorted(p for p in base.rglob("*") if p.is_file() or (p.is_dir() and not any(p.iterdir())))
     out = bytearray()
     out.extend(struct.pack(">I", len(files)))
     rel_names: List[str] = []
     for p in files:
         rel = p.relative_to(base).as_posix()
+        if p.is_dir():
+            rel += "/"
+            content = b""
+        else:
+            content = p.read_bytes()
         rel_bytes = rel.encode("utf-8")
-        content = p.read_bytes()
         out.extend(struct.pack(">H", len(rel_bytes)))
         out.extend(rel_bytes)
         out.extend(struct.pack(">Q", len(content)))
@@ -836,6 +868,9 @@ def unpack_directory(bundle: bytes, out_dir: str | os.PathLike) -> List[str]:
         dest = (target_root / rel).resolve()
         if not str(dest).startswith(str(target_root) + os.sep) and dest != target_root:
             raise ValueError(f"Unsafe archive path detected: {rel}")
+        if rel.endswith("/"):
+            dest.mkdir(parents=True, exist_ok=True)
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
         extracted.append(rel)
@@ -877,7 +912,11 @@ def decompress_path(input_path: str | os.PathLike, output_path: str | os.PathLik
 
 
 # === gzip_codec.py ===
-"""Extension: RFC 1952 gzip header/trailer writer and reader (interoperable with GNU gzip)."""
+"""Extension: RFC 1952 gzip header/trailer writer and reader (interoperable with GNU gzip).
+
+ZipLab implements the RFC 1952 container (header, optional fields, CRC-32, ISIZE,
+multi-member files). The inner RFC 1951 DEFLATE stream is handled by Python's `zlib`.
+"""
 
 from __future__ import annotations
 
@@ -922,16 +961,43 @@ def compress_gzip(data: bytes, filename: Optional[str] = None, level: int = 6, m
 
 
 def decompress_gzip(gz_bytes: bytes) -> Tuple[bytes, dict]:
-    """Parse and validate an RFC 1952 .gz stream, verifying CRC-32 and ISIZE."""
-    if len(gz_bytes) < 18:
+    """Parse an RFC 1952 .gz file (one or more members), verifying each CRC-32 and ISIZE.
+
+    The returned metadata describes the first member, except `isize` and `crc32`, which
+    cover the whole output, and `members`, which counts the members.
+    """
+    out = bytearray()
+    first: dict = {}
+    pos = 0
+    members = 0
+    while True:
+        data, meta, pos = _read_member(gz_bytes, pos)
+        out.extend(data)
+        members += 1
+        if members == 1:
+            first = meta
+        # Zero padding after the last member is allowed (e.g. tape blocks)
+        if not gz_bytes[pos:].strip(b"\x00"):
+            break
+    raw = bytes(out)
+    if members > 1:
+        first["crc32"] = f"{crc32(raw):08x}"
+        first["isize"] = len(raw) & 0xFFFFFFFF
+    first["members"] = members
+    return raw, first
+
+
+def _read_member(gz_bytes: bytes, pos: int) -> Tuple[bytes, dict, int]:
+    """Decode the gzip member starting at `pos`; return (data, metadata, end offset)."""
+    if len(gz_bytes) - pos < 18:
         raise ValueError("Truncated gzip stream")
-    id1, id2, cm, flags, mtime, xfl, os_id = struct.unpack_from("<BBBBIBB", gz_bytes, 0)
+    id1, id2, cm, flags, mtime, xfl, os_id = struct.unpack_from("<BBBBIBB", gz_bytes, pos)
     if id1 != _ID1 or id2 != _ID2:
         raise ValueError(f"Invalid gzip magic bytes: {id1:#04x} {id2:#04x}")
     if cm != _CM_DEFLATE:
         raise ValueError(f"Unsupported gzip compression method: {cm}")
 
-    pos = 10
+    pos += 10
     if flags & _FLAG_FEXTRA:
         if pos + 2 > len(gz_bytes):
             raise ValueError("Truncated gzip FEXTRA length")
@@ -960,10 +1026,16 @@ def decompress_gzip(gz_bytes: bytes) -> Tuple[bytes, dict]:
     if len(gz_bytes) < pos + 8:
         raise ValueError("Truncated gzip trailer")
 
-    deflate_data = gz_bytes[pos:-8]
-    expected_crc, expected_isize = struct.unpack_from("<II", gz_bytes, len(gz_bytes) - 8)
+    inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+    try:
+        decomp = inflater.decompress(gz_bytes[pos:])
+    except zlib.error as exc:
+        raise ValueError(f"Corrupted DEFLATE stream: {exc}") from exc
+    end = len(gz_bytes) - len(inflater.unused_data)
+    if not inflater.eof or end + 8 > len(gz_bytes):
+        raise ValueError("Truncated gzip stream")
+    expected_crc, expected_isize = struct.unpack_from("<II", gz_bytes, end)
 
-    decomp = zlib.decompress(deflate_data, -zlib.MAX_WBITS)
     actual_crc = crc32(decomp)
     actual_isize = len(decomp) & 0xFFFFFFFF
 
@@ -981,7 +1053,7 @@ def decompress_gzip(gz_bytes: bytes) -> Tuple[bytes, dict]:
         "crc32": f"{actual_crc:08x}",
         "isize": actual_isize,
     }
-    return decomp, meta
+    return decomp, meta, end + 8
 
 
 # === huffman_adaptive.py ===
@@ -1217,6 +1289,9 @@ class AdaptiveHuffmanDecoder:
     def decode(self, payload: bytes, original_size: int) -> bytes:
         if original_size == 0:
             return b""
+        # Every symbol costs at least 1 bit, so reject corrupt sizes before allocating
+        if original_size > len(payload) * 8:
+            raise ValueError(f"Declared size {original_size} is impossible for this payload")
         reader = BitReader(payload)
         tree = self.tree
         out = bytearray(original_size)
@@ -1504,6 +1579,9 @@ def decode_static_huffman(payload: bytes, original_size: int) -> bytes:
     lengths, offset = deserialize_code_lengths(payload, 0)
     if not lengths:
         raise ValueError("Empty Huffman table for non-empty payload")
+    # Every symbol costs at least 1 bit, so reject corrupt sizes before allocating
+    if original_size > (len(payload) - offset) * 8:
+        raise ValueError(f"Declared size {original_size} is impossible for this payload")
     decoder = CanonicalDecoder(lengths)
     reader = BitReader(payload[offset:])
     out = bytearray(original_size)
@@ -1673,6 +1751,9 @@ _DIST_EXTRA: Tuple[int, ...] = (
 
 _EOB_SYMBOL = 256
 
+# The distance alphabet (symbols 0..29) cannot express anything beyond 32 KiB
+MAX_WINDOW_SIZE = 32768
+
 
 def _encode_length(length: int) -> Tuple[int, int, int]:
     """Map match length (3..258) to (symbol 257..285, extra_val, extra_bits)."""
@@ -1709,6 +1790,8 @@ def encode_lz77_huffman(
 
     Returns (payload, tokens, litlen_lengths, avg_litlen_bits).
     """
+    if not 1 <= window_size <= MAX_WINDOW_SIZE:
+        raise ValueError(f"window_size must be in 1..{MAX_WINDOW_SIZE}, got {window_size}")
     if not data:
         empty_tbl = serialize_code_lengths({})
         return empty_tbl + empty_tbl, [], {}, 0.0
@@ -1816,6 +1899,8 @@ def decode_lz77_huffman(payload: bytes, original_size: int) -> bytes:
                 raise ValueError(f"Invalid back-reference distance={dist} at pos={len(out)}")
             for i in range(length):
                 out.append(out[start + i])
+        if len(out) > original_size:
+            raise ValueError(f"Decoded data exceeds declared size {original_size}")
 
     if len(out) != original_size:
         raise ValueError(f"Decoded size mismatch: got {len(out)}, expected {original_size}")
