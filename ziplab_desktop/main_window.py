@@ -490,9 +490,9 @@ class MainWindow(QMainWindow):
             ("Chế độ", header["mode_name"]),
             ("Nội dung", "Thư mục" if header["is_directory"] else "Một tệp"),
             ("Kích thước gốc", f"{fmt_int(header['original_size'])} B"),
-            ("Kích thước nén", f"{fmt_int(header['total_size'])} B (gồm 24 B phần đầu)"),
+            ("Kích thước nén", f"{fmt_int(header['total_size'])} B (gồm 24 B header)"),
             ("CRC-32", header["crc32"]),
-            ("24 byte phần đầu", blob[:24].hex(" ").upper()),
+            ("24 byte header", blob[:24].hex(" ").upper()),
         ]
 
     def compress(self, output: Optional[Path] = None) -> None:
@@ -567,7 +567,7 @@ class MainWindow(QMainWindow):
             rows += [("Tệp", name) for name in report.files[:500]]
         self._show_details(rows)
         count = f"{len(report.files)} tệp vào " if self.source.header["is_directory"] else ""
-        self.status.show_state(f"Đã giải nén {count}{report.output}\nCRC-32 {report.crc32} khớp với phần đầu tệp.", "ok")
+        self.status.show_state(f"Đã giải nén {count}{report.output}\nCRC-32 {report.crc32} khớp với header.", "ok")
 
     def tamper(self) -> None:
         blob = self.last_blob
