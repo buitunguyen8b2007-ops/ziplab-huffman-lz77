@@ -8,3 +8,4 @@ build/
 *.zlab
 *.gz
 !sample_data/compressed_archive.gz
+.lake/

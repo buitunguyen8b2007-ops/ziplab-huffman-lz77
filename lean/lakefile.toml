@@ -1,0 +1,5 @@
+name = "ziplab-proofs"
+defaultTargets = ["ZipLab"]
+
+[[lean_lib]]
+name = "ZipLab"

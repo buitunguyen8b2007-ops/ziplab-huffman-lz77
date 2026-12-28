@@ -55,7 +55,10 @@ ziplab-huffman-lz77/
 ├── tests/                      # Bộ kiểm thử pytest tự động
 ├── scripts/
 │   ├── generate_samples.py     # Sinh 5 tệp mẫu tổng hợp (mã nguồn, CSV, BMP, gz, skewed)
-│   └── benchmark.py            # Chạy benchmark so sánh với gzip / zstd / xz
+│   ├── benchmark.py            # Chạy benchmark so sánh với gzip / zstd / xz
+│   ├── experiments.py          # Các thực nghiệm bổ sung trong báo cáo
+│   └── quality.py              # So với nghiệm tối ưu và đo hiệu quả của từng tối ưu
+├── lean/                       # Chứng minh hình thức bằng Lean 4 (xem lean/README.md)
 ├── sample_data/                # Dữ liệu mẫu (nguồn gốc: sample_data/README.md)
 │   └── canterbury/             # 11 tệp Canterbury Corpus nguyên bản + SHA1SUM
 └── docs/                       # Ứng dụng Web tĩnh triển khai lên GitHub Pages
@@ -138,4 +141,6 @@ Xem tài liệu đầy đủ tại [`docs/proofs.md`](docs/proofs.md), bao gồm
 2. **T2:** Chứng minh bất đẳng thức Kraft $\sum 2^{-\ell_a} \le 1$ (hai chiều) và cận $H \le L_{\text{Huff}} < H + 1$.
 3. **T3:** Chứng minh tính duy nhất và không tiền tố của mã Huffman chính tắc.
 4. **T4:** Độ phức tạp LZ77 theo kích thước cửa sổ $W$ và chứng minh bảo toàn tính chất anh em (sibling property) trong Huffman thích nghi FGK.
+
+Sáu định lý, trong đó có tính tối ưu của Huffman, được Lean 4 kiểm tra: xem [`lean/README.md`](lean/README.md).
 5. Đặc tả 24-byte header `.zlab` và so sánh **Mã số học vs Huffman** trên phân phối siêu lệch.
